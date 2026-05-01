@@ -22,6 +22,8 @@ def normalize_hex_color(value, fallback):
         color = f"#{color}"
     if len(color) not in (4, 7):
         return fallback
+    if not all(character in "0123456789ABCDEFabcdef" for character in color[1:]):
+        return fallback
     return color.upper()
 
 
