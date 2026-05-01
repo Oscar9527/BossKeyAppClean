@@ -18,10 +18,11 @@ from pystray import Icon as pystray_icon, Menu as pystray_menu, MenuItem as pyst
 
 from bosskey.audio import AudioMuteController
 from bosskey.config import load_config, normalize_config, save_config
-from bosskey.constants import BOSS_KEY_HOTKEY_ID, DISGUISE_HOTKEY_ID, ERROR_ALREADY_EXISTS
+from bosskey.constants import APP_ICON_ICO, BOSS_KEY_HOTKEY_ID, DISGUISE_HOTKEY_ID, ERROR_ALREADY_EXISTS, TRAY_ICON_PNG
 from bosskey.ad_renderer import DisguiseFrame
 from bosskey.fonts import load_private_fonts
 from bosskey.settings_window import SettingsWindow
+from bosskey.utils import resolve_asset_path
 from bosskey.window_control import find_target_window
 
 logging.basicConfig(filename='boss_key_app.log', level=logging.INFO, format='%(asctime)s - %(message)s', encoding='utf-8')
@@ -29,7 +30,9 @@ logging.basicConfig(filename='boss_key_app.log', level=logging.INFO, format='%(a
 class BossKeyApp:
     def __init__(self):
         logging.info("--- 应用程序启动 ---")
+        self.set_windows_app_id()
         self.root = tk.Tk()
+        self.apply_window_icon(self.root)
         self.loaded_private_fonts = load_private_fonts()
         self.root.withdraw() 
         self.load_config()
@@ -50,6 +53,22 @@ class BossKeyApp:
         self.settings_window = None
         self.mutex = None
         self.audio_controller = AudioMuteController()
+
+    def set_windows_app_id(self):
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BossKeyApp.Moyu.Settings")
+        except Exception as e:
+            logging.warning(f"设置 Windows AppUserModelID 失败: {e}")
+
+    def apply_window_icon(self, window):
+        icon_path = resolve_asset_path(APP_ICON_ICO)
+        if not os.path.exists(icon_path):
+            logging.warning(f"窗口图标不存在: {icon_path}")
+            return
+        try:
+            window.iconbitmap(icon_path)
+        except Exception as e:
+            logging.warning(f"设置窗口图标失败: {e}")
 
     def load_config(self):
         logging.info("加载配置文件...")
@@ -232,6 +251,7 @@ class BossKeyApp:
     def open_settings(self):
         if self.settings_window is None or not self.settings_window.winfo_exists():
             self.settings_window = SettingsWindow(self.root, self.app_config, self)
+            self.apply_window_icon(self.settings_window)
         self.settings_window.focus_set()
 
     def parse_hotkey_vk_code(self, key_text):
@@ -293,7 +313,12 @@ class BossKeyApp:
                 user32.UnregisterHotKey(None, BOSS_KEY_HOTKEY_ID)
 
     def setup_tray_icon(self):
-        image = Image.new('RGB', (64, 64), 'black')
+        tray_icon_path = resolve_asset_path(TRAY_ICON_PNG)
+        try:
+            image = Image.open(tray_icon_path).convert("RGBA")
+        except Exception as e:
+            logging.warning(f"加载托盘图标失败，使用默认图标: {e}")
+            image = Image.new('RGB', (64, 64), 'black')
         menu = pystray_menu(
             pystray_menu_item('伪装/恢复', lambda: self.root.after(0, self.toggle_disguise)),
             pystray_menu_item('老板键', lambda: self.root.after(0, self.toggle_boss_key)),

@@ -1,7 +1,7 @@
 import copy
 import os
 
-from .constants import APP_DIR, DEFAULT_AD_FONT
+from .constants import APP_DIR, ASSET_DIR, DEFAULT_AD_FONT
 
 
 def deep_merge_dict(base, override):
@@ -71,6 +71,9 @@ def resolve_asset_path(path):
     normalized = os.path.normpath(str(path))
     if os.path.isabs(normalized):
         return normalized
+    asset_path = os.path.join(ASSET_DIR, normalized)
+    if os.path.exists(asset_path):
+        return asset_path
     return os.path.join(APP_DIR, normalized)
 
 

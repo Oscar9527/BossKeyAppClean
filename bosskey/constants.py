@@ -6,9 +6,18 @@ DISGUISE_HOTKEY_ID = 1
 BOSS_KEY_HOTKEY_ID = 2
 ERROR_ALREADY_EXISTS = 183
 
-APP_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
-if os.path.basename(APP_DIR).lower() == "bosskey":
-    APP_DIR = os.path.dirname(APP_DIR)
+if getattr(sys, "frozen", False):
+    APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
+    ASSET_DIR = getattr(sys, "_MEIPASS", APP_DIR)
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
+    if os.path.basename(APP_DIR).lower() == "bosskey":
+        APP_DIR = os.path.dirname(APP_DIR)
+    ASSET_DIR = APP_DIR
+
+APP_ICON_ICO = os.path.join("assets", "icons", "bosskey.ico")
+APP_ICON_PNG = os.path.join("assets", "icons", "bosskey-icon.png")
+TRAY_ICON_PNG = os.path.join("assets", "icons", "bosskey-tray.png")
 
 DEFAULT_RAINBOW_COLORS = ["#FF0000", "#FF7F00", "#FFFF00", "#00C853", "#2979FF", "#7B1FA2", "#D500F9"]
 DEFAULT_AD_FONT = "Microsoft YaHei UI"
