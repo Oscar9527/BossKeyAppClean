@@ -71,10 +71,15 @@ def resolve_asset_path(path):
     normalized = os.path.normpath(str(path))
     if os.path.isabs(normalized):
         return normalized
-    asset_path = os.path.join(ASSET_DIR, normalized)
-    if os.path.exists(asset_path):
-        return asset_path
-    return os.path.join(APP_DIR, normalized)
+    candidates = [
+        os.path.join(ASSET_DIR, normalized),
+        os.path.join(APP_DIR, normalized),
+        os.path.join(os.getcwd(), normalized),
+    ]
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    return candidates[0]
 
 
 def get_selected_window_summary(target_process_name, target_title, target_class):
