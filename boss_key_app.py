@@ -43,6 +43,7 @@ class BossKeyApp:
         self.target_hwnd = None
         self.original_parent = None
         self.original_style = None
+        self.original_ex_style = None
         self.original_rect = None
         self.is_disguised = False
         self.is_hidden_by_bosskey = False
@@ -129,6 +130,8 @@ class BossKeyApp:
                 win32gui.SetParent(hwnd, self.original_parent)
                 if self.original_style is not None:
                     win32api.SetWindowLong(hwnd, win32con.GWL_STYLE, self.original_style)
+                if self.original_ex_style is not None:
+                    win32api.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, self.original_ex_style)
                 if self.original_rect:
                     x1, y1, x2, y2 = self.original_rect
                     win32gui.SetWindowPos(
@@ -160,6 +163,7 @@ class BossKeyApp:
         self.target_hwnd = None
         self.original_parent = None
         self.original_style = None
+        self.original_ex_style = None
         self.original_rect = None
 
     def toggle_disguise(self):
@@ -172,6 +176,7 @@ class BossKeyApp:
                 self.target_hwnd = found_hwnd
                 self.original_parent = win32gui.GetParent(self.target_hwnd)
                 self.original_style = win32api.GetWindowLong(self.target_hwnd, win32con.GWL_STYLE)
+                self.original_ex_style = win32api.GetWindowLong(self.target_hwnd, win32con.GWL_EXSTYLE)
                 self.original_rect = win32gui.GetWindowRect(self.target_hwnd)
                 
                 rect = self.original_rect
@@ -187,8 +192,31 @@ class BossKeyApp:
                 
                 win32gui.SetParent(self.target_hwnd, self.disguise_frame.winfo_id())
                 
-                style = self.original_style & ~win32con.WS_CAPTION & ~win32con.WS_THICKFRAME
+                style = (
+                    self.original_style
+                    & ~win32con.WS_CAPTION
+                    & ~win32con.WS_THICKFRAME
+                    & ~win32con.WS_BORDER
+                    & ~win32con.WS_DLGFRAME
+                )
+                ex_style = (
+                    self.original_ex_style
+                    & ~win32con.WS_EX_CLIENTEDGE
+                    & ~win32con.WS_EX_STATICEDGE
+                    & ~win32con.WS_EX_WINDOWEDGE
+                    & ~win32con.WS_EX_DLGMODALFRAME
+                )
                 win32api.SetWindowLong(self.target_hwnd, win32con.GWL_STYLE, style)
+                win32api.SetWindowLong(self.target_hwnd, win32con.GWL_EXSTYLE, ex_style)
+                win32gui.SetWindowPos(
+                    self.target_hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE | win32con.SWP_FRAMECHANGED
+                )
                 
                 win32gui.MoveWindow(self.target_hwnd, offset_x, offset_y, w, h, True)
                 
@@ -243,6 +271,7 @@ class BossKeyApp:
                 self.target_hwnd = None
                 self.original_parent = None
                 self.original_style = None
+                self.original_ex_style = None
                 self.original_rect = None
             except Exception as e:
                 logging.error(f"关闭进程时出错: {e}")

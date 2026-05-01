@@ -18,6 +18,8 @@ else:
 APP_ICON_ICO = os.path.join("assets", "icons", "bosskey.ico")
 APP_ICON_PNG = os.path.join("assets", "icons", "bosskey-icon.png")
 TRAY_ICON_PNG = os.path.join("assets", "icons", "bosskey-tray.png")
+AD_ASSET_DIR = os.path.join("assets", "ads")
+DEFAULT_AD_IMAGES = [os.path.join(AD_ASSET_DIR, "images.jpg")]
 
 DEFAULT_RAINBOW_COLORS = ["#FF0000", "#FF7F00", "#FFFF00", "#00C853", "#2979FF", "#7B1FA2", "#D500F9"]
 DEFAULT_AD_FONT = "Microsoft YaHei UI"

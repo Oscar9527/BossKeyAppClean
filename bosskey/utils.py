@@ -1,7 +1,9 @@
 import copy
+import filecmp
 import os
+import shutil
 
-from .constants import APP_DIR, ASSET_DIR, DEFAULT_AD_FONT
+from .constants import AD_ASSET_DIR, APP_DIR, ASSET_DIR, DEFAULT_AD_FONT
 
 
 def deep_merge_dict(base, override):
@@ -72,14 +74,55 @@ def resolve_asset_path(path):
     if os.path.isabs(normalized):
         return normalized
     candidates = [
-        os.path.join(ASSET_DIR, normalized),
         os.path.join(APP_DIR, normalized),
         os.path.join(os.getcwd(), normalized),
+        os.path.join(ASSET_DIR, normalized),
     ]
     for candidate in candidates:
         if os.path.exists(candidate):
             return candidate
     return candidates[0]
+
+
+def unique_path(path):
+    base, ext = os.path.splitext(path)
+    candidate = path
+    counter = 1
+    while os.path.exists(candidate):
+        candidate = f"{base}-{counter}{ext}"
+        counter += 1
+    return candidate
+
+
+def import_ad_image(path):
+    if not path:
+        return ""
+    source = os.path.normpath(str(path))
+    resolved_source = resolve_asset_path(source)
+    if not os.path.exists(resolved_source):
+        return source
+
+    ad_dir = os.path.join(APP_DIR, AD_ASSET_DIR)
+    os.makedirs(ad_dir, exist_ok=True)
+    filename = os.path.basename(resolved_source)
+    destination = os.path.join(ad_dir, filename)
+
+    if os.path.abspath(resolved_source) != os.path.abspath(destination):
+        if os.path.exists(destination) and filecmp.cmp(resolved_source, destination, shallow=False):
+            return os.path.relpath(destination, APP_DIR)
+        destination = unique_path(destination)
+        shutil.copy2(resolved_source, destination)
+
+    return os.path.relpath(destination, APP_DIR)
+
+
+def import_ad_images(paths):
+    imported_paths = []
+    for path in paths:
+        imported = import_ad_image(path)
+        if imported and imported not in imported_paths:
+            imported_paths.append(imported)
+    return imported_paths
 
 
 def get_selected_window_summary(target_process_name, target_title, target_class):

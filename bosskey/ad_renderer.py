@@ -13,9 +13,13 @@ class DisguiseFrame(tk.Toplevel):
     def __init__(self, master, app_instance):
         super().__init__(master)
         self.app = app_instance
+        self.window_border_width = 0
+        self.content_padding_x = 0
+        self.content_padding_bottom = 0
+        self.title_bar_height = 20
         self.overrideredirect(True)
         self.wm_attributes("-topmost", 1)
-        self.config(bg="white", relief="solid", borderwidth=1)
+        self.config(bg="black", relief="flat", borderwidth=self.window_border_width, highlightthickness=0)
 
         self.after_ids = {}
         self.current_ad_index = 0
@@ -48,10 +52,11 @@ class DisguiseFrame(tk.Toplevel):
         self.x = 0
         self.y = 0
 
-        self.title_bar = tk.Frame(self, bg="#0078D7", height=25)
+        self.title_bar = tk.Frame(self, bg="#0078D7", height=self.title_bar_height, borderwidth=0, highlightthickness=0)
         self.title_bar.pack(side="top", fill="x")
-        self.title_label = tk.Label(self.title_bar, bg="#0078D7", fg="white", font=("Microsoft YaHei UI", 10))
-        self.title_label.pack(side="left", padx=10)
+        self.title_bar.pack_propagate(False)
+        self.title_label = tk.Label(self.title_bar, bg="#0078D7", fg="white", font=("Microsoft YaHei UI", 9, "bold"), borderwidth=0, highlightthickness=0)
+        self.title_label.pack(side="left", padx=8)
 
         close_button = tk.Button(
             self.title_bar,
@@ -62,12 +67,15 @@ class DisguiseFrame(tk.Toplevel):
             fg="white",
             activeforeground="white",
             relief="flat",
-            font=("Arial", 10, "bold"),
-            width=4,
+            font=("Arial", 9, "bold"),
+            width=3,
             height=1,
             borderwidth=0,
+            highlightthickness=0,
+            padx=0,
+            pady=0,
         )
-        close_button.pack(side="right")
+        close_button.pack(side="right", fill="y")
 
         self.ad_frame = tk.Frame(self, bg="white", borderwidth=0, highlightthickness=0)
         self.ad_frame.pack(side="top", fill="x", pady=0, padx=0)
@@ -110,8 +118,14 @@ class DisguiseFrame(tk.Toplevel):
         self.marquee_text_id = self.marquee_canvas.create_text(0, 12, anchor="w")
         self.animation_label = tk.Label(self.ad_frame, text="", bg="white", font=("Arial", 11, "bold"))
 
-        self.content_area = tk.Frame(self, bg="black")
-        self.content_area.pack(side="top", fill="both", expand=True, padx=10, pady=(0, 10))
+        self.content_area = tk.Frame(self, bg="black", borderwidth=0, highlightthickness=0)
+        self.content_area.pack(
+            side="top",
+            fill="both",
+            expand=True,
+            padx=self.content_padding_x,
+            pady=(0, self.content_padding_bottom),
+        )
 
         self.update_content()
         self.bind_drag_sources()
@@ -412,14 +426,14 @@ class DisguiseFrame(tk.Toplevel):
 
     def get_embed_offsets(self):
         self.update_idletasks()
-        x = self.content_area.winfo_x() or 10
-        y = self.content_area.winfo_y() or 85
+        x = max(self.content_area.winfo_x(), 0)
+        y = max(self.content_area.winfo_y(), 0)
         return x, y
 
     def get_frame_size_for_target(self, child_width, child_height):
         x, y = self.get_embed_offsets()
-        right_margin = x
-        bottom_margin = 10
+        right_margin = self.content_padding_x
+        bottom_margin = self.content_padding_bottom
         return child_width + x + right_margin, child_height + y + bottom_margin
 
     def start_animations(self):
@@ -531,9 +545,11 @@ class DisguiseFrame(tk.Toplevel):
         self.schedule_image_rotation()
 
     def animate_border(self):
+        if self.window_border_width <= 0:
+            return
         current_relief = self.cget("relief")
         next_relief = "sunken" if current_relief == "solid" else "solid"
-        self.config(relief=next_relief, borderwidth=1 if next_relief == "solid" else 2)
+        self.config(relief=next_relief, borderwidth=self.window_border_width if next_relief == "solid" else self.window_border_width + 1)
         self.after_ids["border"] = self.after(200, self.animate_border)
 
     def get_pos(self, event):

@@ -1,7 +1,8 @@
 import json
+import os
 
-from .constants import CONFIG_FILE, DEFAULT_AD_FONT, DEFAULT_RAINBOW_COLORS
-from .utils import deep_merge_dict, parse_color_list
+from .constants import CONFIG_FILE, DEFAULT_AD_FONT, DEFAULT_AD_IMAGES, DEFAULT_RAINBOW_COLORS
+from .utils import deep_merge_dict, parse_color_list, resolve_asset_path
 
 
 def get_default_config():
@@ -19,7 +20,7 @@ def get_default_config():
             "animation": "",
         },
         "ad_display": {
-            "layout_mode": "text_only",
+            "layout_mode": "background",
             "marquee_enabled": True,
             "animation_enabled": True,
             "rainbow_enabled": True,
@@ -48,7 +49,7 @@ def get_default_config():
             "text_shadow_color": "#101010",
             "rainbow_colors": DEFAULT_RAINBOW_COLORS,
         },
-        "ad_images": [],
+        "ad_images": list(DEFAULT_AD_IMAGES),
         "disguise_hotkey": {"ctrl": True, "alt": False, "shift": True, "char": "F11"},
         "boss_key": {"ctrl": True, "alt": False, "shift": True, "char": "F12"},
         "auto_mute_on_hide": True,
@@ -61,6 +62,15 @@ def normalize_config(config):
         normalized["text_style"].get("rainbow_colors"),
         DEFAULT_RAINBOW_COLORS,
     )
+    ad_images = [
+        path
+        for path in normalized.get("ad_images", [])
+        if path and os.path.exists(resolve_asset_path(path))
+    ]
+    layout_mode = normalized.get("ad_display", {}).get("layout_mode", "text_only")
+    if not ad_images and layout_mode != "text_only":
+        ad_images = list(DEFAULT_AD_IMAGES)
+    normalized["ad_images"] = ad_images
     return normalized
 
 

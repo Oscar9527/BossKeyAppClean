@@ -49,7 +49,9 @@
             "#D500F9"
         ]
     },
-    "ad_images": [],
+    "ad_images": [
+        "assets/ads/images.jpg"
+    ],
     "disguise_hotkey": {
         "ctrl": true,
         "alt": false,

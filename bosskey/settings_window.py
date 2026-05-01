@@ -5,7 +5,7 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 import tkinter.font as tkfont
 
 from .constants import DEFAULT_AD_FONT, DEFAULT_RAINBOW_COLORS, IMAGE_FILE_TYPES, PRIVATE_FONT_FILES
-from .utils import get_selected_window_summary, normalize_hex_color, normalize_url, parse_color_list, safe_int
+from .utils import import_ad_image, import_ad_images, get_selected_window_summary, normalize_hex_color, normalize_url, parse_color_list, safe_int
 from .window_selector import WindowSelectorDialog
 
 
@@ -661,9 +661,9 @@ class SettingsWindow(tk.Toplevel):
     def add_images(self):
         selected_paths = filedialog.askopenfilenames(parent=self, title="选择广告图片", filetypes=IMAGE_FILE_TYPES)
         for path in selected_paths:
-            normalized = os.path.normpath(path)
-            if normalized not in self.image_paths:
-                self.image_paths.append(normalized)
+            imported_path = import_ad_image(path)
+            if imported_path and imported_path not in self.image_paths:
+                self.image_paths.append(imported_path)
         if selected_paths and self.layout_var.get() == self.LAYOUT_VALUE_TO_LABEL.get("text_only"):
             self.layout_var.set(self.LAYOUT_VALUE_TO_LABEL.get("background", "背景广告图"))
         self.refresh_image_list()
@@ -731,6 +731,7 @@ class SettingsWindow(tk.Toplevel):
             "text_shadow_color": normalize_hex_color(self.text_shadow_color_var.get(), "#101010"),
             "rainbow_colors": parse_color_list(self.rainbow_colors_var.get(), DEFAULT_RAINBOW_COLORS),
         }
+        self.image_paths = import_ad_images(self.image_paths)
         new_config["ad_images"] = list(self.image_paths)
         new_config["disguise_hotkey"] = {
             "ctrl": self.d_ctrl.get(),
