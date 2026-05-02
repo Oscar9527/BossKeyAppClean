@@ -1,68 +1,150 @@
 {
-    "target_process_name": "chrome.exe",
-    "target_window_title": "",
-    "target_window_class": "",
-    "target_pid": null,
-    "ad_title": "360安全卫士",
-    "ad_text": "开局一条鲲，升级全靠吞！",
-    "animation_text": ">> 点击领取新手大礼包 <<",
-    "ad_links": {
-        "title": "",
-        "marquee": "",
-        "animation": ""
+  "config_version": 2,
+  "target_process_name": "chrome.exe",
+  "target_window_title": "",
+  "target_window_class": "",
+  "target_pid": null,
+  "ad_title": "游戏广告",
+  "ad_text": "开局一条鲲，升级全靠吞",
+  "animation_text": ">> 点击领取新手大礼包 <<",
+  "ad_links": {
+    "title": "",
+    "marquee": "",
+    "animation": "",
+    "cta": ""
+  },
+  "ad_display": {
+    "layout_mode": "background",
+    "marquee_enabled": true,
+    "animation_enabled": true,
+    "rainbow_enabled": true,
+    "pulse_enabled": true,
+    "badge_enabled": true,
+    "background_title_enabled": false,
+    "badge_text": "限时福利",
+    "marquee_speed": 2,
+    "background_height": 120,
+    "image_rotation_seconds": 5,
+    "background_image_ratio": {
+      "width": 24,
+      "height": 5
     },
-    "ad_display": {
-        "layout_mode": "background",
-        "marquee_enabled": true,
-        "animation_enabled": true,
-        "rainbow_enabled": true,
-        "pulse_enabled": true,
-        "badge_enabled": true,
-        "background_title_enabled": false,
-        "badge_text": "限时福利",
-        "marquee_speed": 2,
-        "background_height": 120,
-        "image_rotation_seconds": 5
+    "card_image_ratio": {
+      "width": 12,
+      "height": 7
     },
-    "text_style": {
-        "font_family": "Microsoft YaHei UI",
-        "title_font_family": "Microsoft YaHei UI",
-        "marquee_font_family": "Microsoft YaHei UI",
-        "animation_font_family": "Microsoft YaHei UI",
-        "title_size": 18,
-        "marquee_size": 22,
-        "animation_size": 18,
-        "title_color": "#FFFFFF",
-        "marquee_color": "#FFEB3B",
-        "animation_color": "#FF2A2A",
-        "ad_background": "#FFFFFF",
-        "background_title_color": "#FFD54F",
-        "card_title_color": "#1F2937",
-        "text_shadow_color": "#101010",
-        "rainbow_colors": [
-            "#FF0000",
-            "#FF7F00",
-            "#FFFF00",
-            "#00C853",
-            "#2979FF",
-            "#7B1FA2",
-            "#D500F9"
-        ]
-    },
-    "ad_images": [
-        "assets/ads/images.jpg"
+    "border_flash_enabled": true,
+    "border_flash_width": 3,
+    "border_flash_interval_ms": 180,
+    "border_flash_colors": [
+      "#FF0000",
+      "#FF7F00",
+      "#FFFF00",
+      "#00C853",
+      "#2979FF",
+      "#7B1FA2",
+      "#D500F9"
     ],
-    "disguise_hotkey": {
-        "ctrl": true,
-        "alt": false,
-        "shift": true,
-        "char": "F11"
+    "background_element_positions": {
+      "title": { "x": 0.03, "y": 0.24 },
+      "marquee": { "x": 0.03, "y": 0.58 },
+      "animation": { "x": 0.5, "y": 0.78 },
+      "badge": { "x": 0.88, "y": 0.34 },
+      "ad_tag": { "x": 0.02, "y": 0.1 },
+      "countdown": { "x": 0.82, "y": 0.1 }
+    }
+  },
+  "ad_enhancements": {
+    "enabled": false,
+    "ad_tag_enabled": true,
+    "ad_tag_text": "广告",
+    "countdown_enabled": true,
+    "countdown_prefix": "倒计时",
+    "countdown_minutes": 15,
+    "progress_enabled": true,
+    "progress_text": "领取进度",
+    "progress_value": 72,
+    "cta_enabled": true,
+    "cta_text": "立即领取",
+    "disclaimer_enabled": true,
+    "disclaimer_text": "* 预览内容仅供展示"
+  },
+  "enhancement_style": {
+    "ad_tag": {
+      "font_size": 10,
+      "block_height": 24
     },
-    "boss_key": {
-        "ctrl": true,
-        "alt": false,
-        "shift": true,
-        "char": "F12"
+    "countdown": {
+      "font_size": 10,
+      "block_height": 24
     },
-    "auto_mute_on_hide": true
+    "progress": {
+      "font_size": 10,
+      "block_height": 36
+    },
+    "disclaimer": {
+      "font_size": 8,
+      "block_height": 22
+    },
+    "cta": {
+      "font_size": 11,
+      "block_height": 34
+    }
+  },
+  "text_style": {
+    "font_family": "Microsoft YaHei UI",
+    "title_font_family": "Microsoft YaHei UI",
+    "marquee_font_family": "Microsoft YaHei UI",
+    "animation_font_family": "Microsoft YaHei UI",
+    "title_size": 18,
+    "marquee_size": 22,
+    "animation_size": 18,
+    "title_color": "#FFFFFF",
+    "marquee_color": "#FFEB3B",
+    "animation_color": "#FF2A2A",
+    "ad_background": "#FFFFFF",
+    "background_title_color": "#FFD54F",
+    "card_title_color": "#1F2937",
+    "text_shadow_color": "#101010",
+    "rainbow_colors": [
+      "#FF0000",
+      "#FF7F00",
+      "#FFFF00",
+      "#00C853",
+      "#2979FF",
+      "#7B1FA2",
+      "#D500F9"
+    ]
+  },
+  "ad_images": [
+    "assets/ads/images.jpg"
+  ],
+  "ad_image_crops": {},
+  "template_library": {
+    "enabled": false,
+    "template_id": "custom",
+    "apply_text": true,
+    "apply_style": true,
+    "apply_layout": true,
+    "apply_images": false,
+    "apply_enhancements": true
+  },
+  "profiles": {
+    "enabled": false,
+    "active_profile": "",
+    "items": {}
+  },
+  "disguise_hotkey": {
+    "ctrl": true,
+    "alt": false,
+    "shift": true,
+    "char": "F11"
+  },
+  "boss_key": {
+    "ctrl": true,
+    "alt": false,
+    "shift": true,
+    "char": "F12"
+  },
+  "auto_mute_on_hide": true
 }

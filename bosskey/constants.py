@@ -2,6 +2,8 @@ import os
 import sys
 
 CONFIG_FILE = "config.json"
+LOG_FILE = "boss_key_app.log"
+CONFIG_VERSION = 2
 DISGUISE_HOTKEY_ID = 1
 BOSS_KEY_HOTKEY_ID = 2
 ERROR_ALREADY_EXISTS = 183

@@ -50,9 +50,63 @@ def safe_int(value, fallback, minimum=None, maximum=None):
     return number
 
 
+def safe_float(value, fallback, minimum=None, maximum=None):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = fallback
+    if minimum is not None:
+        number = max(minimum, number)
+    if maximum is not None:
+        number = min(maximum, number)
+    return number
+
+
+def clamp(value, minimum, maximum):
+    return max(minimum, min(maximum, value))
+
+
+def compute_fit_size(container_width, container_height, ratio_width, ratio_height):
+    container_width = max(int(container_width or 0), 1)
+    container_height = max(int(container_height or 0), 1)
+    ratio_width = max(int(ratio_width or 1), 1)
+    ratio_height = max(int(ratio_height or 1), 1)
+
+    scale = min(container_width / ratio_width, container_height / ratio_height)
+    fit_width = max(1, int(round(ratio_width * scale)))
+    fit_height = max(1, int(round(ratio_height * scale)))
+    return fit_width, fit_height
+
+
+def compute_cover_size(container_width, container_height, ratio_width, ratio_height):
+    container_width = max(int(container_width or 0), 1)
+    container_height = max(int(container_height or 0), 1)
+    ratio_width = max(int(ratio_width or 1), 1)
+    ratio_height = max(int(ratio_height or 1), 1)
+
+    scale = max(container_width / ratio_width, container_height / ratio_height)
+    cover_width = max(1, int(round(ratio_width * scale)))
+    cover_height = max(1, int(round(ratio_height * scale)))
+    return cover_width, cover_height
+
+
+def ratio_to_text(ratio_width, ratio_height):
+    return f"{max(int(ratio_width or 1), 1)}:{max(int(ratio_height or 1), 1)}"
+
+
+def normalize_asset_key(path):
+    return os.path.normpath(str(path or "")).strip()
+
+
+def read_config_value(config, key, fallback=None):
+    if isinstance(config, dict):
+        return config.get(key, fallback)
+    return getattr(config, key, fallback)
+
+
 def get_font_tuple(style_config, font_key, size_key, default_size, bold=False):
-    family = style_config.get(font_key) or style_config.get("font_family") or DEFAULT_AD_FONT
-    size = safe_int(style_config.get(size_key), default_size, 8, 72)
+    family = read_config_value(style_config, font_key) or read_config_value(style_config, "font_family") or DEFAULT_AD_FONT
+    size = safe_int(read_config_value(style_config, size_key), default_size, 8, 72)
     if bold:
         return (family, size, "bold")
     return (family, size)
