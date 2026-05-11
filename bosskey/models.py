@@ -46,6 +46,13 @@ class AdLinksConfig:
 
 
 @dataclass
+class OverlayImageConfig:
+    enabled: bool = False
+    image_path: str = ""
+    fit_mode: str = "cover"
+
+
+@dataclass
 class AdDisplayConfig:
     layout_mode: str = "background"
     marquee_enabled: bool = True
@@ -120,10 +127,10 @@ class TextStyleConfig:
 
 @dataclass
 class HotkeyConfig:
-    ctrl: bool = True
-    alt: bool = False
-    shift: bool = True
-    char: str = "F11"
+    ctrl: bool = False
+    alt: bool = True
+    shift: bool = False
+    char: str = "Q"
 
 
 @dataclass
@@ -173,6 +180,7 @@ class AppConfig:
     ad_text: str = "开局一条鲲，升级全靠吞"
     animation_text: str = ">> 点击领取新手大礼包 <<"
     ad_links: AdLinksConfig = field(default_factory=AdLinksConfig)
+    overlay_image: OverlayImageConfig = field(default_factory=OverlayImageConfig)
     ad_display: AdDisplayConfig = field(default_factory=AdDisplayConfig)
     ad_enhancements: AdEnhancementConfig = field(default_factory=AdEnhancementConfig)
     enhancement_style: EnhancementStyleConfig = field(default_factory=EnhancementStyleConfig)
@@ -182,7 +190,8 @@ class AppConfig:
     template_library: TemplateLibraryConfig = field(default_factory=TemplateLibraryConfig)
     profiles: ProfilesConfig = field(default_factory=ProfilesConfig)
     disguise_hotkey: HotkeyConfig = field(default_factory=HotkeyConfig)
-    boss_key: HotkeyConfig = field(default_factory=lambda: HotkeyConfig(char="F12"))
+    boss_key: HotkeyConfig = field(default_factory=lambda: HotkeyConfig(char="W"))
+    overlay_hotkey: HotkeyConfig = field(default_factory=lambda: HotkeyConfig(char="E"))
     auto_mute_on_hide: bool = True
 
     def to_profile_payload(self) -> dict:
@@ -205,6 +214,11 @@ class AppConfig:
                 "marquee": self.ad_links.marquee,
                 "animation": self.ad_links.animation,
                 "cta": self.ad_links.cta,
+            },
+            "overlay_image": {
+                "enabled": self.overlay_image.enabled,
+                "image_path": self.overlay_image.image_path,
+                "fit_mode": self.overlay_image.fit_mode,
             },
             "ad_display": {
                 "layout_mode": self.ad_display.layout_mode,
@@ -362,6 +376,12 @@ class AppConfig:
                 "alt": self.boss_key.alt,
                 "shift": self.boss_key.shift,
                 "char": self.boss_key.char,
+            },
+            "overlay_hotkey": {
+                "ctrl": self.overlay_hotkey.ctrl,
+                "alt": self.overlay_hotkey.alt,
+                "shift": self.overlay_hotkey.shift,
+                "char": self.overlay_hotkey.char,
             },
             "auto_mute_on_hide": self.auto_mute_on_hide,
         }

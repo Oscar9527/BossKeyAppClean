@@ -90,12 +90,142 @@ def compute_cover_size(container_width, container_height, ratio_width, ratio_hei
     return cover_width, cover_height
 
 
+def compute_focused_crop_box(source_size, target_size, focus_x=0.5, focus_y=0.5, zoom=1.0):
+    source_width = max(int(source_size[0] or 0), 1)
+    source_height = max(int(source_size[1] or 0), 1)
+    target_width = max(int(target_size[0] or 0), 1)
+    target_height = max(int(target_size[1] or 0), 1)
+    focus_x = safe_float(focus_x, 0.5, 0.0, 1.0)
+    focus_y = safe_float(focus_y, 0.5, 0.0, 1.0)
+    zoom = safe_float(zoom, 1.0, 1.0, 6.0)
+
+    aspect_ratio = target_width / max(target_height, 1)
+    if source_width / max(source_height, 1) > aspect_ratio:
+        base_height = source_height
+        base_width = source_height * aspect_ratio
+    else:
+        base_width = source_width
+        base_height = source_width / aspect_ratio
+
+    crop_width = max(1, int(round(base_width / zoom)))
+    crop_height = max(1, int(round(base_height / zoom)))
+
+    center_x = focus_x * source_width
+    center_y = focus_y * source_height
+    half_width = crop_width / 2
+    half_height = crop_height / 2
+    center_x = clamp(center_x, half_width, source_width - half_width)
+    center_y = clamp(center_y, half_height, source_height - half_height)
+
+    left = int(round(center_x - half_width))
+    top = int(round(center_y - half_height))
+    right = left + crop_width
+    bottom = top + crop_height
+
+    if right > source_width:
+        shift = right - source_width
+        left -= shift
+        right -= shift
+    if bottom > source_height:
+        shift = bottom - source_height
+        top -= shift
+        bottom -= shift
+    if left < 0:
+        right -= left
+        left = 0
+    if top < 0:
+        bottom -= top
+        top = 0
+    return left, top, right, bottom
+
+
+def compute_cover_viewport_box(container_size, cover_size, focus_x=0.5, focus_y=0.5):
+    container_width = max(int(container_size[0] or 0), 1)
+    container_height = max(int(container_size[1] or 0), 1)
+    cover_width = max(int(cover_size[0] or 0), 1)
+    cover_height = max(int(cover_size[1] or 0), 1)
+    focus_x = safe_float(focus_x, 0.5, 0.0, 1.0)
+    focus_y = safe_float(focus_y, 0.5, 0.0, 1.0)
+
+    overflow_x = max(cover_width - container_width, 0)
+    overflow_y = max(cover_height - container_height, 0)
+    left = int(round(overflow_x * focus_x))
+    top = int(round(overflow_y * focus_y))
+    right = min(left + container_width, cover_width)
+    bottom = min(top + container_height, cover_height)
+    left = max(right - container_width, 0)
+    top = max(bottom - container_height, 0)
+    return left, top, right, bottom
+
+
+def compute_visible_cover_crop_box(source_size, container_size, ratio_size, focus_x=0.5, focus_y=0.5, zoom=1.0):
+    source_width = max(int(source_size[0] or 0), 1)
+    source_height = max(int(source_size[1] or 0), 1)
+    container_width = max(int(container_size[0] or 0), 1)
+    container_height = max(int(container_size[1] or 0), 1)
+    ratio_width = max(int(ratio_size[0] or 1), 1)
+    ratio_height = max(int(ratio_size[1] or 1), 1)
+    focus_x = safe_float(focus_x, 0.5, 0.0, 1.0)
+    focus_y = safe_float(focus_y, 0.5, 0.0, 1.0)
+    zoom = safe_float(zoom, 1.0, 1.0, 6.0)
+
+    cover_size = compute_cover_size(container_width, container_height, ratio_width, ratio_height)
+    crop_left, crop_top, crop_right, crop_bottom = compute_focused_crop_box(
+        (source_width, source_height),
+        cover_size,
+        focus_x=focus_x,
+        focus_y=focus_y,
+        zoom=zoom,
+    )
+    crop_width = max(crop_right - crop_left, 1)
+    crop_height = max(crop_bottom - crop_top, 1)
+    scale_x = cover_size[0] / crop_width
+    scale_y = cover_size[1] / crop_height
+    viewport_left, viewport_top, _, _ = compute_cover_viewport_box(
+        (container_width, container_height),
+        cover_size,
+        focus_x=focus_x,
+        focus_y=focus_y,
+    )
+
+    visible_left = crop_left + (viewport_left / max(scale_x, 1e-9))
+    visible_top = crop_top + (viewport_top / max(scale_y, 1e-9))
+    visible_width = container_width / max(scale_x, 1e-9)
+    visible_height = container_height / max(scale_y, 1e-9)
+    visible_right = visible_left + visible_width
+    visible_bottom = visible_top + visible_height
+
+    left = int(round(visible_left))
+    top = int(round(visible_top))
+    right = int(round(visible_right))
+    bottom = int(round(visible_bottom))
+
+    if right > source_width:
+        shift = right - source_width
+        left -= shift
+        right -= shift
+    if bottom > source_height:
+        shift = bottom - source_height
+        top -= shift
+        bottom -= shift
+    if left < 0:
+        right -= left
+        left = 0
+    if top < 0:
+        bottom -= top
+        top = 0
+    return left, top, right, bottom
+
+
 def ratio_to_text(ratio_width, ratio_height):
     return f"{max(int(ratio_width or 1), 1)}:{max(int(ratio_height or 1), 1)}"
 
 
 def normalize_asset_key(path):
-    return os.path.normpath(str(path or "")).strip()
+    raw = str(path or "").strip()
+    if not raw:
+        return ""
+    return os.path.normpath(raw).strip()
 
 
 def read_config_value(config, key, fallback=None):

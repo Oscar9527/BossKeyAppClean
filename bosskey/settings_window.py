@@ -20,24 +20,22 @@ from .models import (
     HotkeyConfig,
     ImageCropConfig,
     ImageCropPresetConfig,
+    OverlayImageConfig,
     ProfileEntry,
     ProfilesConfig,
     TargetWindowConfig,
     TemplateLibraryConfig,
     TextStyleConfig,
 )
+from .settings_preview import PreviewCanvasController
 from .templates import list_template_presets
 from .utils import (
-    clamp,
-    compute_cover_size,
-    compute_fit_size,
     get_selected_window_summary,
     import_ad_image,
     normalize_asset_key,
     normalize_hex_color,
     normalize_url,
     parse_color_list,
-    ratio_to_text,
     resolve_asset_path,
     safe_float,
     safe_int,
@@ -115,6 +113,11 @@ class SettingsWindow(tk.Toplevel):
         self.layout_segment_buttons = {}
         self.active_page = None
         self.preview_canvas = None
+        self.preview_controller = PreviewCanvasController(self.COLORS, self.LAYOUT_LABEL_TO_VALUE, self.template_id_to_display)
+        self.preview_after_id = None
+        self.preview_drag_after_id = None
+        self.preview_drag_dirty = False
+        self.preview_updates_suspended = False
         self.preview_status_var = tk.StringVar(value="预览待更新")
         self.page_title_var = tk.StringVar()
         self.page_caption_var = tk.StringVar()
@@ -131,17 +134,12 @@ class SettingsWindow(tk.Toplevel):
         self.diagnostic_results = []
         self.diagnostics_loaded = False
         self.image_listbox = None
+        self.overlay_image_listbox = None
         self.profile_listbox = None
-        self.preview_background_bounds = None
-        self.preview_drag_element = None
-        self.preview_drag_origin = None
-        self.preview_element_refs = {}
-        self.preview_element_boxes = {}
 
         self.title("设置")
         self.geometry("1140x780")
         self.minsize(980, 680)
-        self.wm_attributes("-topmost", 1)
         self.configure(bg=self.COLORS["app_bg"])
 
         self.init_variables()
@@ -180,7 +178,6 @@ class SettingsWindow(tk.Toplevel):
         self.rainbow_enabled_var = tk.BooleanVar(value=display.rainbow_enabled)
         self.pulse_enabled_var = tk.BooleanVar(value=display.pulse_enabled)
         self.badge_enabled_var = tk.BooleanVar(value=display.badge_enabled)
-        self.background_title_enabled_var = tk.BooleanVar(value=display.background_title_enabled)
         self.badge_text_var = tk.StringVar(value=display.badge_text)
         self.marquee_speed_var = tk.StringVar(value=str(display.marquee_speed))
         self.background_height_var = tk.StringVar(value=str(display.background_height))
@@ -254,6 +251,7 @@ class SettingsWindow(tk.Toplevel):
             }
             for path, crop in self.app_config.ad_image_crops.items()
         }
+        self.overlay_image_path_var = tk.StringVar(value=self.app_config.overlay_image.image_path)
 
         self.template_enabled_var = tk.BooleanVar(value=template_cfg.enabled)
         self.template_id_var = tk.StringVar(
@@ -282,6 +280,10 @@ class SettingsWindow(tk.Toplevel):
         self.b_alt = tk.BooleanVar(value=self.app_config.boss_key.alt)
         self.b_shift = tk.BooleanVar(value=self.app_config.boss_key.shift)
         self.b_char = tk.StringVar(value=self.app_config.boss_key.char)
+        self.o_ctrl = tk.BooleanVar(value=self.app_config.overlay_hotkey.ctrl)
+        self.o_alt = tk.BooleanVar(value=self.app_config.overlay_hotkey.alt)
+        self.o_shift = tk.BooleanVar(value=self.app_config.overlay_hotkey.shift)
+        self.o_char = tk.StringVar(value=self.app_config.overlay_hotkey.char)
         self.auto_mute_var = tk.BooleanVar(value=self.app_config.auto_mute_on_hide)
 
     def configure_style(self):
@@ -446,7 +448,7 @@ class SettingsWindow(tk.Toplevel):
         preview, row = self.make_card(inner, "广告预览", "这里展示当前生效配置的预览结果，包含模板叠加效果。")
         self.preview_canvas = tk.Canvas(preview, height=220, bg=self.COLORS["surface_alt"], highlightthickness=1, highlightbackground=self.COLORS["border"])
         self.preview_canvas.grid(row=row, column=0, columnspan=3, sticky="ew")
-        self.preview_canvas.bind("<Configure>", lambda event: self.update_preview())
+        self.preview_canvas.bind("<Configure>", lambda event: self.schedule_preview_update(0))
         self.preview_canvas.bind("<ButtonPress-1>", self.on_preview_press)
         self.preview_canvas.bind("<B1-Motion>", self.on_preview_drag)
         self.preview_canvas.bind("<ButtonRelease-1>", self.on_preview_release)
@@ -474,7 +476,6 @@ class SettingsWindow(tk.Toplevel):
         row = self.add_check_row(effects, row, "启用彩虹变色", self.rainbow_enabled_var)
         row = self.add_check_row(effects, row, "闪烁文字脉冲", self.pulse_enabled_var)
         row = self.add_check_row(effects, row, "显示角标", self.badge_enabled_var)
-        row = self.add_check_row(effects, row, "背景布局显示标题", self.background_title_enabled_var)
         row = self.add_labeled_entry(effects, row, "角标文字", self.badge_text_var)
         row = self.add_labeled_spinbox(effects, row, "跑马灯速度", self.marquee_speed_var, 1, 20)
         row = self.add_labeled_spinbox(effects, row, "广告图片区总高度", self.background_height_var, 80, 260)
@@ -523,8 +524,8 @@ class SettingsWindow(tk.Toplevel):
         return page
 
     def build_image_page(self):
-        page = self.make_page()
-        card, row = self.make_card(page, "广告图片", "多张图片会按顺序轮换。双击或使用“裁剪”可以分别设置背景图和卡片图的重点区域，也可以为单张图覆盖全局比例。")
+        page, inner = self.make_scroll_page()
+        card, row = self.make_card(inner, "广告图片", "多张图片会按顺序轮换。双击或使用“裁剪”可以分别设置背景图和卡片图的重点区域，也可以为单张图覆盖全局比例。")
         card.grid_rowconfigure(row, weight=1)
 
         shell = tk.Frame(card, bg=self.COLORS["surface_alt"], highlightthickness=1, highlightbackground=self.COLORS["border"])
@@ -560,6 +561,44 @@ class SettingsWindow(tk.Toplevel):
         ttk.Button(move, text="上移", style="Modern.TButton", command=lambda: self.move_selected_image(-1)).pack(side="left")
         ttk.Button(move, text="下移", style="Modern.TButton", command=lambda: self.move_selected_image(1)).pack(side="left", padx=(8, 0))
         self.refresh_image_list()
+
+        overlay_card, overlay_row = self.make_card(inner, "覆盖图片", "只在伪装模式下生效，按专用热键显示或隐藏，只覆盖嵌入的软件内容区，不覆盖顶部标题栏和广告区。")
+        overlay_card.grid_rowconfigure(overlay_row, weight=1)
+        overlay_shell = tk.Frame(overlay_card, bg=self.COLORS["surface_alt"], highlightthickness=1, highlightbackground=self.COLORS["border"])
+        overlay_shell.grid(row=overlay_row, column=0, columnspan=3, sticky="nsew", pady=(4, 10))
+        overlay_shell.grid_columnconfigure(0, weight=1)
+        overlay_shell.grid_rowconfigure(0, weight=1)
+        self.overlay_image_listbox = tk.Listbox(
+            overlay_shell,
+            height=15,
+            bd=0,
+            highlightthickness=0,
+            bg=self.COLORS["surface_alt"],
+            fg=self.COLORS["text"],
+            selectbackground=self.COLORS["primary"],
+            selectforeground="#FFFFFF",
+            activestyle="none",
+            font=("Microsoft YaHei UI", 9),
+        )
+        self.overlay_image_listbox.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
+        self.overlay_image_listbox.bind("<Double-Button-1>", lambda event: self.add_overlay_image())
+        overlay_scrollbar = ttk.Scrollbar(overlay_shell, orient="vertical", command=self.overlay_image_listbox.yview)
+        overlay_scrollbar.grid(row=0, column=1, sticky="ns")
+        self.overlay_image_listbox.configure(yscrollcommand=overlay_scrollbar.set)
+        overlay_row += 1
+        ttk.Button(overlay_card, text="添加图片", style="Primary.TButton", command=self.add_overlay_image).grid(row=overlay_row, column=0, sticky="w")
+        overlay_actions = tk.Frame(overlay_card, bg=self.COLORS["surface"])
+        overlay_actions.grid(row=overlay_row, column=1, sticky="w", padx=(10, 0))
+        ttk.Button(overlay_actions, text="移除", style="Modern.TButton", command=self.remove_overlay_image).pack(side="left")
+        tk.Label(
+            overlay_card,
+            text="显示模式固定为按比例铺满裁剪，覆盖层会拦截鼠标操作。",
+            bg=self.COLORS["surface"],
+            fg=self.COLORS["muted"],
+            font=("Microsoft YaHei UI", 8),
+            justify="left",
+        ).grid(row=overlay_row + 1, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.refresh_overlay_image_list()
         return page
 
     def build_template_page(self):
@@ -627,6 +666,7 @@ class SettingsWindow(tk.Toplevel):
         card, row = self.make_card(page, "热键设置", "支持 F1-F24 或单个字母。全局热键保存后仍需重启。")
         row = self.add_hotkey_row(card, row, "伪装/恢复", self.d_ctrl, self.d_alt, self.d_shift, self.d_char)
         row = self.add_hotkey_row(card, row, "老板键", self.b_ctrl, self.b_alt, self.b_shift, self.b_char)
+        row = self.add_hotkey_row(card, row, "覆盖图片", self.o_ctrl, self.o_alt, self.o_shift, self.o_char)
         self.add_check_row(card, row, "隐藏时自动静音目标进程", self.auto_mute_var)
         return page
 
@@ -816,12 +856,10 @@ class SettingsWindow(tk.Toplevel):
     def set_layout_mode(self, label):
         self.layout_var.set(label)
         self.update_layout_segments()
-        self.update_preview()
 
     def set_ratio_vars(self, width_var, height_var, ratio_width, ratio_height):
         width_var.set(str(ratio_width))
         height_var.set(str(ratio_height))
-        self.update_preview()
 
     def build_ratio_config(self, width_var, height_var, fallback_width, fallback_height):
         return AspectRatioConfig(
@@ -857,7 +895,7 @@ class SettingsWindow(tk.Toplevel):
 
     def reset_background_element_positions(self):
         self.background_element_positions = self.clone_background_positions()
-        self.update_preview()
+        self.schedule_preview_update(0)
 
     def background_position(self, key):
         return self.background_element_positions.get(key, {"x": 0.5, "y": 0.5})
@@ -889,27 +927,17 @@ class SettingsWindow(tk.Toplevel):
             variable.set(color.upper())
             if swatch:
                 swatch.configure(bg=color.upper())
-            self.update_preview()
 
     def bind_live_preview(self):
-        variables = [
-            self.target_var,
-            self.target_title_var,
-            self.target_class_var,
+        preview_variables = [
             self.ad_title_var,
             self.ad_text_var,
             self.anim_text_var,
-            self.title_link_var,
-            self.marquee_link_var,
-            self.animation_link_var,
-            self.cta_link_var,
-            self.layout_var,
             self.marquee_enabled_var,
             self.animation_enabled_var,
             self.rainbow_enabled_var,
             self.pulse_enabled_var,
             self.badge_enabled_var,
-            self.background_title_enabled_var,
             self.badge_text_var,
             self.marquee_speed_var,
             self.background_height_var,
@@ -960,82 +988,68 @@ class SettingsWindow(tk.Toplevel):
             self.text_shadow_color_var,
             self.rainbow_colors_var,
             self.template_enabled_var,
-            self.template_id_var,
             self.template_apply_text_var,
             self.template_apply_style_var,
             self.template_apply_layout_var,
             self.template_apply_images_var,
             self.template_apply_enhancements_var,
         ]
-        for variable in variables:
-            variable.trace_add("write", lambda *_: self.after_idle(self.update_preview))
-        self.layout_var.trace_add("write", self.update_layout_segments)
-        self.template_id_var.trace_add("write", lambda *_: self.refresh_template_description())
+        for variable in preview_variables:
+            variable.trace_add("write", lambda *_: self.schedule_preview_update())
+        for variable in [self.target_var, self.target_title_var, self.target_class_var]:
+            variable.trace_add("write", lambda *_: self.update_target_summary())
+        self.layout_var.trace_add("write", self.on_layout_changed)
+        self.template_id_var.trace_add("write", self.on_template_changed)
 
-    def preview_background_point(self, key, bounds):
-        left, top, right, bottom = bounds
-        width = max(right - left, 1)
-        height = max(bottom - top, 1)
-        position = self.background_position(key)
-        return (
-            left + position["x"] * width,
-            top + position["y"] * height,
-        )
+    def on_layout_changed(self, *_):
+        self.update_layout_segments()
+        self.schedule_preview_update()
 
-    def register_preview_element(self, key, ref_point, bbox):
-        self.preview_element_refs[key] = ref_point
-        self.preview_element_boxes[key] = bbox
+    def on_template_changed(self, *_):
+        self.refresh_template_description()
+        self.schedule_preview_update()
+
+    def cancel_scheduled_preview_update(self):
+        if self.preview_after_id:
+            self.after_cancel(self.preview_after_id)
+            self.preview_after_id = None
+
+    def schedule_preview_update(self, delay_ms=80):
+        if self.preview_updates_suspended:
+            return
+        self.cancel_scheduled_preview_update()
+        self.preview_after_id = self.after(delay_ms, self.update_preview)
 
     def on_preview_press(self, event):
-        if self.LAYOUT_LABEL_TO_VALUE.get(self.layout_var.get(), "background") != "background":
-            return
-        if not self.preview_background_bounds:
-            return
-        for key, bbox in reversed(list(self.preview_element_boxes.items())):
-            if not bbox:
-                continue
-            x1, y1, x2, y2 = bbox
-            if x1 <= event.x <= x2 and y1 <= event.y <= y2:
-                ref_x, ref_y = self.preview_element_refs.get(key, (event.x, event.y))
-                self.preview_drag_element = key
-                self.preview_drag_origin = (event.x - ref_x, event.y - ref_y)
-                self.preview_canvas.configure(cursor="fleur")
-                return
+        if self.preview_controller.begin_drag(self.layout_var.get(), event.x, event.y):
+            self.preview_canvas.configure(cursor="fleur")
 
     def on_preview_drag(self, event):
-        if not self.preview_drag_element or not self.preview_background_bounds:
+        if not self.preview_controller.update_drag(event.x, event.y, self.background_element_positions):
             return
-        left, top, right, bottom = self.preview_background_bounds
-        width = max(right - left, 1)
-        height = max(bottom - top, 1)
-        offset_x, offset_y = self.preview_drag_origin or (0, 0)
-        ref_x = event.x - offset_x
-        ref_y = event.y - offset_y
-        bbox = self.preview_element_boxes.get(self.preview_drag_element)
-        if bbox:
-            box_width = max(bbox[2] - bbox[0], 1)
-            box_height = max(bbox[3] - bbox[1], 1)
-            if self.preview_drag_element == "animation":
-                ref_x = clamp(ref_x, left + box_width / 2, right - box_width / 2)
-                ref_y = clamp(ref_y, top + box_height / 2, bottom - box_height / 2)
-            else:
-                ref_x = clamp(ref_x, left, right - box_width)
-                ref_y = clamp(ref_y, top, bottom - box_height)
-        else:
-            ref_x = clamp(ref_x, left, right)
-            ref_y = clamp(ref_y, top, bottom)
-        position = dict(self.background_position(self.preview_drag_element))
-        if self.preview_drag_element != "marquee":
-            position["x"] = round((ref_x - left) / width, 4)
-        position["y"] = round((ref_y - top) / height, 4)
-        self.background_element_positions[self.preview_drag_element] = position
+        self.preview_drag_dirty = True
+        if not self.preview_drag_after_id:
+            self.preview_drag_after_id = self.after(33, self.flush_drag_preview_update)
+
+    def flush_drag_preview_update(self):
+        self.preview_drag_after_id = None
+        if not self.preview_drag_dirty:
+            return
+        self.preview_drag_dirty = False
+        self.cancel_scheduled_preview_update()
         self.update_preview()
 
     def on_preview_release(self, event=None):
-        self.preview_drag_element = None
-        self.preview_drag_origin = None
+        self.preview_controller.end_drag()
         if self.preview_canvas:
             self.preview_canvas.configure(cursor="")
+        if self.preview_drag_after_id:
+            self.after_cancel(self.preview_drag_after_id)
+            self.preview_drag_after_id = None
+        if self.preview_drag_dirty:
+            self.preview_drag_dirty = False
+            self.cancel_scheduled_preview_update()
+            self.update_preview()
 
     def get_preview_config(self):
         config = self.collect_form_config(import_images=False, validate_hotkeys=False)
@@ -1044,164 +1058,23 @@ class SettingsWindow(tk.Toplevel):
         return build_runtime_config(config)
 
     def update_preview(self):
-        self.update_target_summary()
-        self.refresh_template_description()
+        self.preview_after_id = None
         if not self.preview_canvas:
             return
         config = self.get_preview_config()
         if not config:
             return
-
-        canvas = self.preview_canvas
-        width = max(canvas.winfo_width(), 680)
-        height = max(canvas.winfo_height(), 200)
-        canvas.delete("all")
-        self.preview_background_bounds = None
-        self.preview_element_refs = {}
-        self.preview_element_boxes = {}
-
-        display = config.ad_display
-        style = config.text_style
-        enhancements = config.ad_enhancements
-        enhancement_style = config.enhancement_style
-        layout_mode = display.layout_mode
-        title = config.ad_title or "游戏广告"
-        marquee = config.ad_text or "预览跑马灯文字"
-        animation = config.animation_text or "预览礼包文字"
-        bg = normalize_hex_color(style.ad_background, "#FFFFFF")
-        title_color = normalize_hex_color(style.title_color, "#FFFFFF")
-        marquee_color = normalize_hex_color(style.marquee_color, "#FFEB3B")
-        animation_color = normalize_hex_color(style.animation_color, "#FF2A2A")
-        background_title_color = normalize_hex_color(style.background_title_color, "#FFFFFF")
-        card_title_color = normalize_hex_color(style.card_title_color, "#1F2937")
-        border_colors = parse_color_list(display.border_flash_colors, DEFAULT_RAINBOW_COLORS)
-        preview_border_color = border_colors[0] if border_colors else self.COLORS["primary"]
-
-        canvas.create_rectangle(0, 0, width, height, fill=self.COLORS["surface_alt"], outline="")
-        if display.border_flash_enabled:
-            border_width = safe_int(display.border_flash_width, 3, 1, 12)
-            canvas.create_rectangle(border_width // 2, border_width // 2, width - border_width // 2, height - border_width // 2, outline=preview_border_color, width=border_width)
-        x1, y1, x2, y2 = 18, 18, width - 18, height - 18
-        current_y = y1
-
-        if layout_mode != "background" and enhancements.enabled and (enhancements.ad_tag_enabled or enhancements.countdown_enabled):
-            meta_height = max(
-                24,
-                enhancement_style.ad_tag.block_height if enhancements.ad_tag_enabled else 0,
-                enhancement_style.countdown.block_height if enhancements.countdown_enabled else 0,
-            )
-            canvas.create_rectangle(x1, current_y, x2, current_y + meta_height, fill=bg, outline=self.COLORS["border"])
-            if enhancements.ad_tag_enabled:
-                ad_tag_height = safe_int(enhancement_style.ad_tag.block_height, 24, 18, 120)
-                ad_tag_font = safe_int(enhancement_style.ad_tag.font_size, 10, 8, 48)
-                ad_tag_top = current_y + max(2, (meta_height - ad_tag_height) // 2)
-                canvas.create_rectangle(x1 + 12, ad_tag_top, x1 + 12 + 54, ad_tag_top + ad_tag_height, fill=animation_color, outline="")
-                canvas.create_text(x1 + 20, ad_tag_top + ad_tag_height // 2, text=enhancements.ad_tag_text[:6], fill="#FFFFFF", anchor="w", font=("Microsoft YaHei UI", ad_tag_font, "bold"))
-            if enhancements.countdown_enabled:
-                countdown_font = safe_int(enhancement_style.countdown.font_size, 10, 8, 48)
-                canvas.create_text(x2 - 12, current_y + meta_height // 2, text=f"{enhancements.countdown_prefix}: {enhancements.countdown_minutes:02d}:00", fill=card_title_color, anchor="e", font=("Microsoft YaHei UI", countdown_font, "bold"))
-            current_y += meta_height + 4
-
-        if layout_mode == "background":
-            container_height = display.background_height
-            canvas.create_rectangle(x1, current_y, x2, current_y + container_height, fill=bg, outline=self.COLORS["border"])
-            image_width, image_height = compute_cover_size(x2 - x1, container_height, display.background_image_ratio.width, display.background_image_ratio.height)
-            image_left = x1 + ((x2 - x1) - image_width) // 2
-            image_top = current_y + (container_height - image_height) // 2
-            image_right = image_left + image_width
-            image_bottom = image_top + image_height
-            canvas.create_rectangle(image_left, image_top, image_right, image_bottom, fill="#1F2937", stipple="gray25", outline="")
-            visible_left, visible_top, visible_right, visible_bottom = x1, current_y, x2, current_y + container_height
-            self.preview_background_bounds = (visible_left, visible_top, visible_right, visible_bottom)
-            overlay_offset = 0
-            if enhancements.enabled and (enhancements.ad_tag_enabled or enhancements.countdown_enabled):
-                overlay_offset = max(
-                    enhancement_style.ad_tag.block_height if enhancements.ad_tag_enabled else 0,
-                    enhancement_style.countdown.block_height if enhancements.countdown_enabled else 0,
-                ) + 8
-                if enhancements.ad_tag_enabled:
-                    ad_tag_height = enhancement_style.ad_tag.block_height
-                    ad_tag_width = max(42, len(enhancements.ad_tag_text[:6]) * (enhancement_style.ad_tag.font_size + 2))
-                    ad_tag_x, ad_tag_y = self.preview_background_point("ad_tag", self.preview_background_bounds)
-                    ad_tag_x = clamp(ad_tag_x, visible_left, visible_right - ad_tag_width)
-                    ad_tag_y = clamp(ad_tag_y, visible_top, visible_bottom - ad_tag_height)
-                    tag_rect = canvas.create_rectangle(ad_tag_x, ad_tag_y, ad_tag_x + ad_tag_width, ad_tag_y + ad_tag_height, fill=animation_color, outline="")
-                    tag_text = canvas.create_text(ad_tag_x + 8, ad_tag_y + ad_tag_height // 2, text=enhancements.ad_tag_text[:6], fill="#FFFFFF", anchor="w", font=("Microsoft YaHei UI", enhancement_style.ad_tag.font_size, "bold"))
-                    self.register_preview_element("ad_tag", (ad_tag_x, ad_tag_y), canvas.bbox(tag_rect))
-                if enhancements.countdown_enabled:
-                    countdown_height = enhancement_style.countdown.block_height
-                    countdown_label = f"{enhancements.countdown_prefix}: {enhancements.countdown_minutes:02d}:00"
-                    countdown_width = max(120, len(countdown_label) * (enhancement_style.countdown.font_size + 2))
-                    countdown_x, countdown_y = self.preview_background_point("countdown", self.preview_background_bounds)
-                    countdown_x = clamp(countdown_x, visible_left, visible_right - countdown_width)
-                    countdown_y = clamp(countdown_y, visible_top, visible_bottom - countdown_height)
-                    countdown_rect = canvas.create_rectangle(countdown_x, countdown_y, countdown_x + countdown_width, countdown_y + countdown_height, fill="#111827", outline="")
-                    countdown_text = canvas.create_text(countdown_x + countdown_width - 10, countdown_y + countdown_height // 2, text=countdown_label, fill="#FFFFFF", anchor="e", font=("Microsoft YaHei UI", enhancement_style.countdown.font_size, "bold"))
-                    self.register_preview_element("countdown", (countdown_x, countdown_y), canvas.bbox(countdown_rect))
-            if display.background_title_enabled:
-                title_x, title_y = self.preview_background_point("title", self.preview_background_bounds)
-                title_item = canvas.create_text(title_x, title_y, text=title, fill=background_title_color, anchor="w", font=("Microsoft YaHei UI", 15, "bold"))
-                self.register_preview_element("title", (title_x, title_y), canvas.bbox(title_item))
-            if display.marquee_enabled:
-                marquee_x, marquee_y = self.preview_background_point("marquee", self.preview_background_bounds)
-                marquee_item = canvas.create_text(marquee_x, marquee_y, text=marquee, fill=marquee_color, anchor="w", font=("Microsoft YaHei UI", 16, "bold"))
-                self.register_preview_element("marquee", (marquee_x, marquee_y), canvas.bbox(marquee_item))
-            if display.animation_enabled:
-                animation_x, animation_y = self.preview_background_point("animation", self.preview_background_bounds)
-                animation_item = canvas.create_text(animation_x, animation_y, text=animation, fill=animation_color, anchor="center", font=("Microsoft YaHei UI", 15, "bold"))
-                self.register_preview_element("animation", (animation_x, animation_y), canvas.bbox(animation_item))
-            if display.badge_enabled:
-                badge_x, badge_y = self.preview_background_point("badge", self.preview_background_bounds)
-                badge_x = clamp(badge_x, visible_left, visible_right - 78)
-                badge_y = clamp(badge_y, visible_top, visible_bottom - 26)
-                badge_rect = canvas.create_rectangle(badge_x, badge_y, badge_x + 78, badge_y + 26, fill=self.COLORS["danger"], outline="")
-                badge_text = canvas.create_text(badge_x + 39, badge_y + 13, text=(display.badge_text or "福利")[:8], fill="#FFFFFF", font=("Microsoft YaHei UI", 9, "bold"))
-                self.register_preview_element("badge", (badge_x, badge_y), canvas.bbox(badge_rect))
-            current_y += container_height + 10
-        elif layout_mode == "card":
-            card_image_height = safe_int(round(180 * display.card_image_ratio.height / max(display.card_image_ratio.width, 1)), 105, 72, 180)
-            card_height = max(118, card_image_height + 24)
-            canvas.create_rectangle(x1, current_y, x2, current_y + card_height, fill="#FFFFFF", outline=self.COLORS["border"])
-            canvas.create_rectangle(x2 - 196, current_y + 12, x2 - 12, current_y + 12 + card_image_height, fill="#E5E7EB", outline="")
-            canvas.create_text(x1 + 18, current_y + 28, text=title, fill=card_title_color, anchor="w", font=("Microsoft YaHei UI", 15, "bold"))
-            if display.marquee_enabled:
-                canvas.create_text(x1 + 18, current_y + 60, text=marquee, fill=marquee_color, anchor="w", font=("Microsoft YaHei UI", 13, "bold"))
-            if display.animation_enabled:
-                canvas.create_text(x1 + 18, current_y + min(card_height - 24, 92), text=animation, fill=animation_color, anchor="w", font=("Microsoft YaHei UI", 12, "bold"))
-            current_y += card_height + 10
-        else:
-            canvas.create_rectangle(x1, current_y, x2, current_y + 110, fill=bg, outline=self.COLORS["border"])
-            canvas.create_rectangle(x1, current_y, x2, current_y + 34, fill=self.COLORS["primary"], outline="")
-            canvas.create_text(x1 + 16, current_y + 17, text=title, fill=title_color, anchor="w", font=("Microsoft YaHei UI", 12, "bold"))
-            if display.marquee_enabled:
-                canvas.create_text(x1 + 18, current_y + 62, text=marquee, fill=marquee_color, anchor="w", font=("Microsoft YaHei UI", 15, "bold"))
-            if display.animation_enabled:
-                canvas.create_text((x1 + x2) // 2, current_y + 92, text=animation, fill=animation_color, anchor="center", font=("Microsoft YaHei UI", 14, "bold"))
-            current_y += 120
-
-        if enhancements.enabled and enhancements.progress_enabled:
-            progress_block_height = enhancement_style.progress.block_height
-            progress_bar_height = safe_int(round(progress_block_height * 0.35), 12, 8, 18)
-            canvas.create_text(x1 + 12, current_y + max(10, progress_block_height * 0.3), text=f"{enhancements.progress_text}: {enhancements.progress_value}%", fill=card_title_color, anchor="w", font=("Microsoft YaHei UI", enhancement_style.progress.font_size, "bold"))
-            progress_top = current_y + progress_block_height - progress_bar_height - 8
-            canvas.create_rectangle(x1 + 12, progress_top, x2 - 12, progress_top + progress_bar_height, fill="#E5E7EB", outline="")
-            progress_width = int((x2 - x1 - 24) * (safe_int(enhancements.progress_value, 0, 0, 100) / 100))
-            canvas.create_rectangle(x1 + 12, progress_top, x1 + 12 + progress_width, progress_top + progress_bar_height, fill=animation_color, outline="")
-            current_y += progress_block_height + 8
-
-        if enhancements.enabled and (enhancements.disclaimer_enabled or enhancements.cta_enabled):
-            if enhancements.disclaimer_enabled:
-                disclaimer_height = enhancement_style.disclaimer.block_height
-                canvas.create_text(x1 + 12, current_y + disclaimer_height // 2, text=enhancements.disclaimer_text[:96], fill=self.COLORS["muted"], anchor="w", font=("Microsoft YaHei UI", enhancement_style.disclaimer.font_size))
-            if enhancements.cta_enabled:
-                cta_height = enhancement_style.cta.block_height
-                canvas.create_rectangle(x2 - 146, current_y, x2 - 12, current_y + cta_height, fill=animation_color, outline="")
-                canvas.create_text(x2 - 79, current_y + cta_height // 2, text=enhancements.cta_text[:18], fill="#FFFFFF", font=("Microsoft YaHei UI", enhancement_style.cta.font_size, "bold"))
-
         image_count = len(self.image_paths)
-        self.preview_status_var.set(
-            f"布局: {self.layout_var.get()} | 图片: {image_count} | 背景比例: {ratio_to_text(display.background_image_ratio.width, display.background_image_ratio.height)} | 卡片比例: {ratio_to_text(display.card_image_ratio.width, display.card_image_ratio.height)} | 模板: {self.template_id_to_display.get(config.template_library.template_id, config.template_library.template_id) if config.template_library.enabled else '关闭'} | 档案: {len(self.profile_store)} | 背景预览可直接拖动定位"
+        profile_count = len(self.profile_store)
+        self.preview_controller.render(
+            self.preview_canvas,
+            config,
+            self.background_element_positions,
+            image_count,
+            profile_count,
+            self.layout_var.get(),
         )
+        self.preview_status_var.set(self.preview_controller.build_status_text(config, image_count, profile_count, self.layout_var.get()))
 
     def choose_target_window(self):
         dialog = WindowSelectorDialog(self)
@@ -1312,7 +1185,16 @@ class SettingsWindow(tk.Toplevel):
                 suffix_parts.append("已覆盖比例")
             suffix = f" [{' / '.join(suffix_parts)}]" if suffix_parts else ""
             self.image_listbox.insert(tk.END, f"{index:02d}. {path}{suffix}")
-        self.update_preview()
+        self.schedule_preview_update(0)
+
+    def refresh_overlay_image_list(self):
+        if not self.overlay_image_listbox:
+            return
+        self.overlay_image_listbox.delete(0, tk.END)
+        image_path = normalize_asset_key(self.overlay_image_path_var.get())
+        if image_path:
+            self.overlay_image_listbox.insert(tk.END, f"01. {image_path}")
+            self.overlay_image_listbox.selection_set(0)
 
     def add_images(self):
         selected_paths = filedialog.askopenfilenames(parent=self, title="选择广告图片", filetypes=IMAGE_FILE_TYPES)
@@ -1363,6 +1245,31 @@ class SettingsWindow(tk.Toplevel):
         self.image_paths[index], self.image_paths[new_index] = self.image_paths[new_index], self.image_paths[index]
         self.refresh_image_list()
         self.image_listbox.selection_set(new_index)
+
+    def add_overlay_image(self):
+        selected_path = filedialog.askopenfilename(parent=self, title="选择覆盖图片", filetypes=IMAGE_FILE_TYPES)
+        if not selected_path:
+            return
+        imported_path = normalize_asset_key(import_ad_image(selected_path))
+        if not imported_path:
+            messagebox.showerror("导入失败", "覆盖图片导入失败。", parent=self)
+            return
+        self.overlay_image_path_var.set(imported_path)
+        self.refresh_overlay_image_list()
+
+    def choose_overlay_image(self):
+        self.add_overlay_image()
+
+    def remove_overlay_image(self):
+        selected = self.overlay_image_listbox.curselection() if self.overlay_image_listbox else ()
+        if not selected:
+            return
+        self.overlay_image_path_var.set("")
+        self.refresh_overlay_image_list()
+
+    def clear_overlay_image(self):
+        self.overlay_image_path_var.set("")
+        self.refresh_overlay_image_list()
 
     def on_profile_selected(self):
         name = self.get_selected_profile_name()
@@ -1488,6 +1395,9 @@ class SettingsWindow(tk.Toplevel):
 
     def collect_form_config(self, import_images=False, validate_hotkeys=False):
         image_paths, image_crop_settings = self.normalize_image_assets(import_images=import_images)
+        overlay_image_path = normalize_asset_key(self.overlay_image_path_var.get())
+        if import_images and overlay_image_path:
+            overlay_image_path = normalize_asset_key(import_ad_image(overlay_image_path))
         target_config = TargetWindowConfig(
             process_name=self.target_var.get().strip(),
             window_title=self.target_title_var.get().strip(),
@@ -1507,7 +1417,7 @@ class SettingsWindow(tk.Toplevel):
             rainbow_enabled=self.rainbow_enabled_var.get(),
             pulse_enabled=self.pulse_enabled_var.get(),
             badge_enabled=self.badge_enabled_var.get(),
-            background_title_enabled=self.background_title_enabled_var.get(),
+            background_title_enabled=False,
             badge_text=self.badge_text_var.get().strip(),
             marquee_speed=safe_int(self.marquee_speed_var.get(), 2, 1, 20),
             background_height=safe_int(self.background_height_var.get(), 120, 80, 260),
@@ -1575,11 +1485,23 @@ class SettingsWindow(tk.Toplevel):
             shift=self.b_shift.get(),
             char=self.b_char.get().strip().upper(),
         )
+        overlay_hotkey = HotkeyConfig(
+            ctrl=self.o_ctrl.get(),
+            alt=self.o_alt.get(),
+            shift=self.o_shift.get(),
+            char=self.o_char.get().strip().upper(),
+        )
+        overlay_image = OverlayImageConfig(
+            enabled=bool(overlay_image_path),
+            image_path=overlay_image_path,
+            fit_mode="cover",
+        )
 
         if validate_hotkeys:
             try:
                 self.app.hotkey_service.validate_spec(disguise_hotkey)
                 self.app.hotkey_service.validate_spec(boss_key)
+                self.app.hotkey_service.validate_spec(overlay_hotkey)
             except Exception as exc:
                 messagebox.showerror("热键错误", str(exc), parent=self)
                 return None
@@ -1588,6 +1510,8 @@ class SettingsWindow(tk.Toplevel):
             self.image_paths = list(image_paths)
             self.image_crop_settings = copy.deepcopy(image_crop_settings)
             self.refresh_image_list()
+            self.overlay_image_path_var.set(overlay_image_path)
+            self.refresh_overlay_image_list()
 
         ad_image_crops = {
             path: ImageCropConfig(
@@ -1610,10 +1534,12 @@ class SettingsWindow(tk.Toplevel):
             text_style=text_style,
             ad_images=list(image_paths),
             ad_image_crops=ad_image_crops,
+            overlay_image=overlay_image,
             template_library=template_library,
             profiles=profiles,
             disguise_hotkey=disguise_hotkey,
             boss_key=boss_key,
+            overlay_hotkey=overlay_hotkey,
             auto_mute_on_hide=self.auto_mute_var.get(),
         )
 
@@ -1629,133 +1555,140 @@ class SettingsWindow(tk.Toplevel):
 
     def apply_config_to_form(self, config):
         self.app_config = copy.deepcopy(config)
+        self.preview_updates_suspended = True
+        try:
+            self.target_var.set(config.target.process_name)
+            self.target_title_var.set(config.target.window_title)
+            self.target_class_var.set(config.target.window_class)
+            self.target_pid_var.set(str(config.target.pid or ""))
 
-        self.target_var.set(config.target.process_name)
-        self.target_title_var.set(config.target.window_title)
-        self.target_class_var.set(config.target.window_class)
-        self.target_pid_var.set(str(config.target.pid or ""))
+            self.ad_title_var.set(config.ad_title)
+            self.ad_text_var.set(config.ad_text)
+            self.anim_text_var.set(config.animation_text)
+            self.title_link_var.set(config.ad_links.title)
+            self.marquee_link_var.set(config.ad_links.marquee)
+            self.animation_link_var.set(config.ad_links.animation)
+            self.cta_link_var.set(getattr(config.ad_links, "cta", ""))
 
-        self.ad_title_var.set(config.ad_title)
-        self.ad_text_var.set(config.ad_text)
-        self.anim_text_var.set(config.animation_text)
-        self.title_link_var.set(config.ad_links.title)
-        self.marquee_link_var.set(config.ad_links.marquee)
-        self.animation_link_var.set(config.ad_links.animation)
-        self.cta_link_var.set(getattr(config.ad_links, "cta", ""))
+            self.layout_var.set(self.LAYOUT_VALUE_TO_LABEL.get(config.ad_display.layout_mode, "背景广告图"))
+            self.marquee_enabled_var.set(config.ad_display.marquee_enabled)
+            self.animation_enabled_var.set(config.ad_display.animation_enabled)
+            self.rainbow_enabled_var.set(config.ad_display.rainbow_enabled)
+            self.pulse_enabled_var.set(config.ad_display.pulse_enabled)
+            self.badge_enabled_var.set(config.ad_display.badge_enabled)
+            self.badge_text_var.set(config.ad_display.badge_text)
+            self.marquee_speed_var.set(str(config.ad_display.marquee_speed))
+            self.background_height_var.set(str(config.ad_display.background_height))
+            self.image_rotation_var.set(str(config.ad_display.image_rotation_seconds))
+            self.background_ratio_width_var.set(str(config.ad_display.background_image_ratio.width))
+            self.background_ratio_height_var.set(str(config.ad_display.background_image_ratio.height))
+            self.card_ratio_width_var.set(str(config.ad_display.card_image_ratio.width))
+            self.card_ratio_height_var.set(str(config.ad_display.card_image_ratio.height))
+            self.border_flash_enabled_var.set(config.ad_display.border_flash_enabled)
+            self.border_flash_width_var.set(str(config.ad_display.border_flash_width))
+            self.border_flash_interval_var.set(str(config.ad_display.border_flash_interval_ms))
+            self.border_flash_colors_var.set(", ".join(config.ad_display.border_flash_colors))
+            self.background_element_positions = self.clone_background_positions(config.ad_display.background_element_positions)
 
-        self.layout_var.set(self.LAYOUT_VALUE_TO_LABEL.get(config.ad_display.layout_mode, "背景广告图"))
-        self.marquee_enabled_var.set(config.ad_display.marquee_enabled)
-        self.animation_enabled_var.set(config.ad_display.animation_enabled)
-        self.rainbow_enabled_var.set(config.ad_display.rainbow_enabled)
-        self.pulse_enabled_var.set(config.ad_display.pulse_enabled)
-        self.badge_enabled_var.set(config.ad_display.badge_enabled)
-        self.background_title_enabled_var.set(config.ad_display.background_title_enabled)
-        self.badge_text_var.set(config.ad_display.badge_text)
-        self.marquee_speed_var.set(str(config.ad_display.marquee_speed))
-        self.background_height_var.set(str(config.ad_display.background_height))
-        self.image_rotation_var.set(str(config.ad_display.image_rotation_seconds))
-        self.background_ratio_width_var.set(str(config.ad_display.background_image_ratio.width))
-        self.background_ratio_height_var.set(str(config.ad_display.background_image_ratio.height))
-        self.card_ratio_width_var.set(str(config.ad_display.card_image_ratio.width))
-        self.card_ratio_height_var.set(str(config.ad_display.card_image_ratio.height))
-        self.border_flash_enabled_var.set(config.ad_display.border_flash_enabled)
-        self.border_flash_width_var.set(str(config.ad_display.border_flash_width))
-        self.border_flash_interval_var.set(str(config.ad_display.border_flash_interval_ms))
-        self.border_flash_colors_var.set(", ".join(config.ad_display.border_flash_colors))
-        self.background_element_positions = self.clone_background_positions(config.ad_display.background_element_positions)
+            self.enhancements_enabled_var.set(config.ad_enhancements.enabled)
+            self.ad_tag_enabled_var.set(config.ad_enhancements.ad_tag_enabled)
+            self.ad_tag_text_var.set(config.ad_enhancements.ad_tag_text)
+            self.countdown_enabled_var.set(config.ad_enhancements.countdown_enabled)
+            self.countdown_prefix_var.set(config.ad_enhancements.countdown_prefix)
+            self.countdown_minutes_var.set(str(config.ad_enhancements.countdown_minutes))
+            self.progress_enabled_var.set(config.ad_enhancements.progress_enabled)
+            self.progress_text_var.set(config.ad_enhancements.progress_text)
+            self.progress_value_var.set(str(config.ad_enhancements.progress_value))
+            self.cta_enabled_var.set(config.ad_enhancements.cta_enabled)
+            self.cta_text_var.set(config.ad_enhancements.cta_text)
+            self.disclaimer_enabled_var.set(config.ad_enhancements.disclaimer_enabled)
+            self.disclaimer_text_var.set(config.ad_enhancements.disclaimer_text)
+            self.ad_tag_font_size_var.set(str(config.enhancement_style.ad_tag.font_size))
+            self.ad_tag_height_var.set(str(config.enhancement_style.ad_tag.block_height))
+            self.countdown_font_size_var.set(str(config.enhancement_style.countdown.font_size))
+            self.countdown_height_var.set(str(config.enhancement_style.countdown.block_height))
+            self.progress_font_size_var.set(str(config.enhancement_style.progress.font_size))
+            self.progress_height_var.set(str(config.enhancement_style.progress.block_height))
+            self.disclaimer_font_size_var.set(str(config.enhancement_style.disclaimer.font_size))
+            self.disclaimer_height_var.set(str(config.enhancement_style.disclaimer.block_height))
+            self.cta_font_size_var.set(str(config.enhancement_style.cta.font_size))
+            self.cta_height_var.set(str(config.enhancement_style.cta.block_height))
 
-        self.enhancements_enabled_var.set(config.ad_enhancements.enabled)
-        self.ad_tag_enabled_var.set(config.ad_enhancements.ad_tag_enabled)
-        self.ad_tag_text_var.set(config.ad_enhancements.ad_tag_text)
-        self.countdown_enabled_var.set(config.ad_enhancements.countdown_enabled)
-        self.countdown_prefix_var.set(config.ad_enhancements.countdown_prefix)
-        self.countdown_minutes_var.set(str(config.ad_enhancements.countdown_minutes))
-        self.progress_enabled_var.set(config.ad_enhancements.progress_enabled)
-        self.progress_text_var.set(config.ad_enhancements.progress_text)
-        self.progress_value_var.set(str(config.ad_enhancements.progress_value))
-        self.cta_enabled_var.set(config.ad_enhancements.cta_enabled)
-        self.cta_text_var.set(config.ad_enhancements.cta_text)
-        self.disclaimer_enabled_var.set(config.ad_enhancements.disclaimer_enabled)
-        self.disclaimer_text_var.set(config.ad_enhancements.disclaimer_text)
-        self.ad_tag_font_size_var.set(str(config.enhancement_style.ad_tag.font_size))
-        self.ad_tag_height_var.set(str(config.enhancement_style.ad_tag.block_height))
-        self.countdown_font_size_var.set(str(config.enhancement_style.countdown.font_size))
-        self.countdown_height_var.set(str(config.enhancement_style.countdown.block_height))
-        self.progress_font_size_var.set(str(config.enhancement_style.progress.font_size))
-        self.progress_height_var.set(str(config.enhancement_style.progress.block_height))
-        self.disclaimer_font_size_var.set(str(config.enhancement_style.disclaimer.font_size))
-        self.disclaimer_height_var.set(str(config.enhancement_style.disclaimer.block_height))
-        self.cta_font_size_var.set(str(config.enhancement_style.cta.font_size))
-        self.cta_height_var.set(str(config.enhancement_style.cta.block_height))
+            self.title_font_family_var.set(config.text_style.title_font_family)
+            self.marquee_font_family_var.set(config.text_style.marquee_font_family)
+            self.animation_font_family_var.set(config.text_style.animation_font_family)
+            self.title_size_var.set(str(config.text_style.title_size))
+            self.marquee_size_var.set(str(config.text_style.marquee_size))
+            self.animation_size_var.set(str(config.text_style.animation_size))
+            self.title_color_var.set(config.text_style.title_color)
+            self.marquee_color_var.set(config.text_style.marquee_color)
+            self.animation_color_var.set(config.text_style.animation_color)
+            self.ad_background_var.set(config.text_style.ad_background)
+            self.background_title_color_var.set(config.text_style.background_title_color)
+            self.card_title_color_var.set(config.text_style.card_title_color)
+            self.text_shadow_color_var.set(config.text_style.text_shadow_color)
+            self.rainbow_colors_var.set(", ".join(config.text_style.rainbow_colors))
 
-        self.title_font_family_var.set(config.text_style.title_font_family)
-        self.marquee_font_family_var.set(config.text_style.marquee_font_family)
-        self.animation_font_family_var.set(config.text_style.animation_font_family)
-        self.title_size_var.set(str(config.text_style.title_size))
-        self.marquee_size_var.set(str(config.text_style.marquee_size))
-        self.animation_size_var.set(str(config.text_style.animation_size))
-        self.title_color_var.set(config.text_style.title_color)
-        self.marquee_color_var.set(config.text_style.marquee_color)
-        self.animation_color_var.set(config.text_style.animation_color)
-        self.ad_background_var.set(config.text_style.ad_background)
-        self.background_title_color_var.set(config.text_style.background_title_color)
-        self.card_title_color_var.set(config.text_style.card_title_color)
-        self.text_shadow_color_var.set(config.text_style.text_shadow_color)
-        self.rainbow_colors_var.set(", ".join(config.text_style.rainbow_colors))
-
-        self.image_paths = list(config.ad_images)
-        self.image_crop_settings = {
-            normalize_asset_key(path): {
-                "background": {
-                    "focus_x": crop.background.focus_x,
-                    "focus_y": crop.background.focus_y,
-                    "zoom": crop.background.zoom,
-                    "ratio_width": crop.background.ratio_width,
-                    "ratio_height": crop.background.ratio_height,
-                },
-                "card": {
-                    "focus_x": crop.card.focus_x,
-                    "focus_y": crop.card.focus_y,
-                    "zoom": crop.card.zoom,
-                    "ratio_width": crop.card.ratio_width,
-                    "ratio_height": crop.card.ratio_height,
-                },
+            self.image_paths = list(config.ad_images)
+            self.image_crop_settings = {
+                normalize_asset_key(path): {
+                    "background": {
+                        "focus_x": crop.background.focus_x,
+                        "focus_y": crop.background.focus_y,
+                        "zoom": crop.background.zoom,
+                        "ratio_width": crop.background.ratio_width,
+                        "ratio_height": crop.background.ratio_height,
+                    },
+                    "card": {
+                        "focus_x": crop.card.focus_x,
+                        "focus_y": crop.card.focus_y,
+                        "zoom": crop.card.zoom,
+                        "ratio_width": crop.card.ratio_width,
+                        "ratio_height": crop.card.ratio_height,
+                    },
+                }
+                for path, crop in config.ad_image_crops.items()
             }
-            for path, crop in config.ad_image_crops.items()
-        }
-        self.refresh_image_list()
+            self.refresh_image_list()
+            self.overlay_image_path_var.set(config.overlay_image.image_path)
+            self.refresh_overlay_image_list()
 
-        self.template_enabled_var.set(config.template_library.enabled)
-        self.template_id_var.set(self.template_id_to_display.get(config.template_library.template_id, self.template_presets[0].name))
-        self.template_apply_text_var.set(config.template_library.apply_text)
-        self.template_apply_style_var.set(config.template_library.apply_style)
-        self.template_apply_layout_var.set(config.template_library.apply_layout)
-        self.template_apply_images_var.set(config.template_library.apply_images)
-        self.template_apply_enhancements_var.set(config.template_library.apply_enhancements)
+            self.template_enabled_var.set(config.template_library.enabled)
+            self.template_id_var.set(self.template_id_to_display.get(config.template_library.template_id, self.template_presets[0].name))
+            self.template_apply_text_var.set(config.template_library.apply_text)
+            self.template_apply_style_var.set(config.template_library.apply_style)
+            self.template_apply_layout_var.set(config.template_library.apply_layout)
+            self.template_apply_images_var.set(config.template_library.apply_images)
+            self.template_apply_enhancements_var.set(config.template_library.apply_enhancements)
 
-        self.profiles_enabled_var.set(config.profiles.enabled)
-        self.active_profile_var.set(config.profiles.active_profile)
-        self.profile_name_var.set(config.profiles.active_profile)
-        self.profile_store = {
-            name: ProfileEntry(name=entry.name, payload=copy.deepcopy(entry.payload))
-            for name, entry in config.profiles.items.items()
-        }
-        self.refresh_profile_list()
+            self.profiles_enabled_var.set(config.profiles.enabled)
+            self.active_profile_var.set(config.profiles.active_profile)
+            self.profile_name_var.set(config.profiles.active_profile)
+            self.profile_store = {
+                name: ProfileEntry(name=entry.name, payload=copy.deepcopy(entry.payload))
+                for name, entry in config.profiles.items.items()
+            }
+            self.refresh_profile_list()
 
-        self.d_ctrl.set(config.disguise_hotkey.ctrl)
-        self.d_alt.set(config.disguise_hotkey.alt)
-        self.d_shift.set(config.disguise_hotkey.shift)
-        self.d_char.set(config.disguise_hotkey.char)
-        self.b_ctrl.set(config.boss_key.ctrl)
-        self.b_alt.set(config.boss_key.alt)
-        self.b_shift.set(config.boss_key.shift)
-        self.b_char.set(config.boss_key.char)
-        self.auto_mute_var.set(config.auto_mute_on_hide)
-
+            self.d_ctrl.set(config.disguise_hotkey.ctrl)
+            self.d_alt.set(config.disguise_hotkey.alt)
+            self.d_shift.set(config.disguise_hotkey.shift)
+            self.d_char.set(config.disguise_hotkey.char)
+            self.b_ctrl.set(config.boss_key.ctrl)
+            self.b_alt.set(config.boss_key.alt)
+            self.b_shift.set(config.boss_key.shift)
+            self.b_char.set(config.boss_key.char)
+            self.o_ctrl.set(config.overlay_hotkey.ctrl)
+            self.o_alt.set(config.overlay_hotkey.alt)
+            self.o_shift.set(config.overlay_hotkey.shift)
+            self.o_char.set(config.overlay_hotkey.char)
+            self.auto_mute_var.set(config.auto_mute_on_hide)
+        finally:
+            self.preview_updates_suspended = False
         self.refresh_template_description()
         self.update_target_summary()
         self.update_layout_segments()
-        self.update_preview()
+        self.schedule_preview_update(0)
 
     def load_external_config(self, config):
         self.apply_config_to_form(config)

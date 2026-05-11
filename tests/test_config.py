@@ -168,6 +168,46 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(restored.ad_display.layout_mode, "card")
         self.assertEqual(restored.profiles.active_profile, "gaming")
 
+    def test_overlay_image_and_hotkey_roundtrip(self):
+        raw_config = {
+            "overlay_image": {
+                "enabled": True,
+                "image_path": "assets/ads/images.jpg",
+                "fit_mode": "cover",
+            },
+            "overlay_hotkey": {
+                "ctrl": False,
+                "alt": True,
+                "shift": True,
+                "char": "E",
+            },
+        }
+
+        config = load_config_from_dict(raw_config)
+
+        self.assertTrue(config.overlay_image.enabled)
+        self.assertEqual(os.path.normpath(config.overlay_image.image_path), os.path.normpath("assets/ads/images.jpg"))
+        self.assertEqual(config.overlay_image.fit_mode, "cover")
+        self.assertFalse(config.overlay_hotkey.ctrl)
+        self.assertTrue(config.overlay_hotkey.alt)
+        self.assertTrue(config.overlay_hotkey.shift)
+        self.assertEqual(config.overlay_hotkey.char, "E")
+
+    def test_missing_overlay_image_is_disabled(self):
+        config = load_config_from_dict(
+            {
+                "overlay_image": {
+                    "enabled": True,
+                    "image_path": "missing-overlay.png",
+                    "fit_mode": "contain",
+                }
+            }
+        )
+
+        self.assertFalse(config.overlay_image.enabled)
+        self.assertEqual(config.overlay_image.image_path, "")
+        self.assertEqual(config.overlay_image.fit_mode, "contain")
+
 
 def load_config_from_dict(raw_config):
     with tempfile.TemporaryDirectory() as temp_dir:

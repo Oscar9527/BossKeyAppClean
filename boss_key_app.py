@@ -44,9 +44,10 @@ class BossKeyApp:
         self.mutex = None
         self.hidden_window_match = None
         self.is_hidden_by_bosskey = False
+        self.pending_audio_restore_after_ids = []
         self.audio_controller = AudioMuteController()
         self.window_embed_service = WindowEmbedService(self.root, self.disguise_frame)
-        self.hotkey_service = HotkeyService(self.root, self.toggle_disguise, self.toggle_boss_key)
+        self.hotkey_service = HotkeyService(self.root, self.toggle_disguise, self.toggle_boss_key, self.toggle_overlay_image)
         self.tray_service = TrayService(
             self.root,
             self.toggle_disguise,
@@ -132,6 +133,52 @@ class BossKeyApp:
             enabled=self.app_config.auto_mute_on_hide,
         )
 
+    def should_target_be_muted(self):
+        return bool(
+            self.is_hidden_by_bosskey
+            or getattr(self.disguise_frame, "overlay_visible", False)
+        )
+
+    def sync_target_audio_state(self):
+        self.set_processes_mute_by_name(
+            self.app_config.target.process_name,
+            self.should_target_be_muted(),
+        )
+        if self.should_target_be_muted():
+            self.cancel_pending_audio_restores()
+        else:
+            self.schedule_delayed_audio_restores()
+
+    def cancel_pending_audio_restores(self):
+        for after_id in self.pending_audio_restore_after_ids:
+            try:
+                self.root.after_cancel(after_id)
+            except Exception:
+                pass
+        self.pending_audio_restore_after_ids = []
+
+    def schedule_delayed_audio_restores(self):
+        self.cancel_pending_audio_restores()
+        for delay_ms in (250, 800, 1800):
+            callback_ref = {"after_id": None}
+
+            def delayed_restore(ref=callback_ref):
+                self.run_delayed_audio_restore(ref["after_id"])
+
+            after_id = self.root.after(delay_ms, delayed_restore)
+            callback_ref["after_id"] = after_id
+            self.pending_audio_restore_after_ids.append(after_id)
+
+    def run_delayed_audio_restore(self, callback_id=None):
+        if callback_id in self.pending_audio_restore_after_ids:
+            self.pending_audio_restore_after_ids = [
+                after_id for after_id in self.pending_audio_restore_after_ids if after_id != callback_id
+            ]
+        if self.should_target_be_muted():
+            self.cancel_pending_audio_restores()
+            return
+        self.set_processes_mute_by_name(self.app_config.target.process_name, False)
+
     def show_target_not_found_warning(self):
         target = self.app_config.target
         summary = get_selected_window_summary(target.process_name, target.window_title, target.window_class)
@@ -143,9 +190,9 @@ class BossKeyApp:
         elif self.hidden_window_match and win32gui.IsWindow(self.hidden_window_match.hwnd):
             win32gui.ShowWindow(self.hidden_window_match.hwnd, win32con.SW_SHOW)
 
-        self.set_processes_mute_by_name(self.app_config.target.process_name, False)
         self.is_hidden_by_bosskey = False
         self.hidden_window_match = None
+        self.sync_target_audio_state()
 
     def toggle_disguise(self):
         logging.info(f"切换伪装状态，当前是否伪装: {self.is_disguised}")
@@ -161,6 +208,7 @@ class BossKeyApp:
         self.window_embed_service.start_disguise(match)
         self.hidden_window_match = None
         self.is_hidden_by_bosskey = False
+        self.sync_target_audio_state()
 
     def toggle_boss_key(self):
         logging.info(f"触发老板键，当前是否隐藏: {self.is_hidden_by_bosskey}")
@@ -171,16 +219,16 @@ class BossKeyApp:
                 self.window_embed_service.show_disguise_frame()
             elif self.hidden_window_match and win32gui.IsWindow(self.hidden_window_match.hwnd):
                 win32gui.ShowWindow(self.hidden_window_match.hwnd, win32con.SW_SHOW)
-            self.set_processes_mute_by_name(process_name, False)
             self.is_hidden_by_bosskey = False
             if not self.is_disguised:
                 self.hidden_window_match = None
+            self.sync_target_audio_state()
             return
 
         if self.is_disguised:
-            self.set_processes_mute_by_name(process_name, True)
             self.window_embed_service.hide_disguise_frame()
             self.is_hidden_by_bosskey = True
+            self.sync_target_audio_state()
             return
 
         match = self.find_target_window_match()
@@ -189,18 +237,24 @@ class BossKeyApp:
             return
 
         self.hidden_window_match = match
-        self.set_processes_mute_by_name(process_name, True)
         win32gui.ShowWindow(match.hwnd, win32con.SW_HIDE)
         self.is_hidden_by_bosskey = True
+        self.sync_target_audio_state()
+
+    def toggle_overlay_image(self):
+        if not self.is_disguised:
+            return
+        self.disguise_frame.toggle_overlay_image()
+        self.sync_target_audio_state()
 
     def close_disguised_process(self):
         if not self.is_disguised:
             return
         try:
             self.window_embed_service.terminate_embedded_process()
-            self.set_processes_mute_by_name(self.app_config.target.process_name, False)
             self.is_hidden_by_bosskey = False
             self.hidden_window_match = None
+            self.sync_target_audio_state()
         except Exception as exc:
             logging.error(f"关闭嵌入进程失败: {exc}")
             messagebox.showerror("操作失败", f"关闭嵌入进程失败：{exc}")
@@ -225,6 +279,7 @@ class BossKeyApp:
 
     def cleanup_and_exit(self, is_startup=False):
         logging.info("--- 程序退出 ---")
+        self.cancel_pending_audio_restores()
         if not is_startup and (self.is_disguised or self.is_hidden_by_bosskey):
             self.restore_target_window()
         self.tray_service.stop()

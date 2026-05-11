@@ -2,13 +2,23 @@ import copy
 import os
 import tkinter as tk
 from tkinter import messagebox
+from ctypes import windll, wintypes, byref
 
 from PIL import Image, ImageTk
 
-from .utils import clamp, compute_fit_size, normalize_asset_key, ratio_to_text, resolve_asset_path, safe_float, safe_int
+from .utils import clamp, compute_cover_size, compute_fit_size, compute_focused_crop_box, compute_visible_cover_crop_box, normalize_asset_key, ratio_to_text, resolve_asset_path, safe_float, safe_int
 
 
 class ImageCropDialog(tk.Toplevel):
+    DEFAULT_WIDTH = 1040
+    DEFAULT_HEIGHT = 820
+    DEFAULT_MIN_WIDTH = 940
+    DEFAULT_MIN_HEIGHT = 720
+    ABSOLUTE_MIN_WIDTH = 760
+    ABSOLUTE_MIN_HEIGHT = 560
+    WINDOW_MARGIN_X = 80
+    WINDOW_MARGIN_Y = 120
+
     RATIO_PRESETS = (
         ("24:5", 24, 5),
         ("21:9", 21, 9),
@@ -24,8 +34,7 @@ class ImageCropDialog(tk.Toplevel):
     def __init__(self, master, image_path, crop_settings=None, initial_preset="background", global_ratios=None):
         super().__init__(master)
         self.title("图片裁剪")
-        self.geometry("1040x820")
-        self.minsize(940, 720)
+        self.apply_initial_geometry()
         self.transient(master)
         self.grab_set()
         self.configure(bg="#0F172A")
@@ -68,6 +77,50 @@ class ImageCropDialog(tk.Toplevel):
         self.refresh_active_controls()
         self.render()
         self.protocol("WM_DELETE_WINDOW", self.cancel)
+
+    @classmethod
+    def compute_dialog_geometry(cls, screen_width, screen_height):
+        screen_width = max(int(screen_width or 0), 1)
+        screen_height = max(int(screen_height or 0), 1)
+
+        max_width = max(screen_width - 24, 1)
+        max_height = max(screen_height - 24, 1)
+        target_width = min(
+            cls.DEFAULT_WIDTH,
+            max_width,
+            max(cls.ABSOLUTE_MIN_WIDTH, screen_width - cls.WINDOW_MARGIN_X),
+        )
+        target_height = min(
+            cls.DEFAULT_HEIGHT,
+            max_height,
+            max(cls.ABSOLUTE_MIN_HEIGHT, screen_height - cls.WINDOW_MARGIN_Y),
+        )
+        min_width = min(cls.DEFAULT_MIN_WIDTH, target_width)
+        min_height = min(cls.DEFAULT_MIN_HEIGHT, target_height)
+        offset_x = max((screen_width - target_width) // 2, 0)
+        offset_y = max((screen_height - target_height) // 2, 0)
+        return {
+            "width": int(target_width),
+            "height": int(target_height),
+            "min_width": int(min_width),
+            "min_height": int(min_height),
+            "x": int(offset_x),
+            "y": int(offset_y),
+        }
+
+    def apply_initial_geometry(self):
+        screen_width = self.winfo_screenwidth()
+        screen_height = self.winfo_screenheight()
+        try:
+            work_area = wintypes.RECT()
+            if windll.user32.SystemParametersInfoW(0x0030, 0, byref(work_area), 0):
+                screen_width = max(work_area.right - work_area.left, 1)
+                screen_height = max(work_area.bottom - work_area.top, 1)
+        except Exception:
+            pass
+        geometry = self.compute_dialog_geometry(screen_width, screen_height)
+        self.geometry(f"{geometry['width']}x{geometry['height']}+{geometry['x']}+{geometry['y']}")
+        self.minsize(geometry["min_width"], geometry["min_height"])
 
     def normalize_global_ratios(self, global_ratios):
         normalized = {}
@@ -207,6 +260,36 @@ class ImageCropDialog(tk.Toplevel):
             cursor="hand2",
             font=("Microsoft YaHei UI", 9, "bold"),
         ).pack(side="left")
+        tk.Button(
+            zoom_row,
+            text="保存裁剪",
+            command=self.save,
+            relief="flat",
+            bd=0,
+            padx=14,
+            pady=7,
+            bg="#2563EB",
+            fg="#FFFFFF",
+            activebackground="#1D4ED8",
+            activeforeground="#FFFFFF",
+            cursor="hand2",
+            font=("Microsoft YaHei UI", 9, "bold"),
+        ).pack(side="right")
+        tk.Button(
+            zoom_row,
+            text="取消",
+            command=self.cancel,
+            relief="flat",
+            bd=0,
+            padx=12,
+            pady=7,
+            bg="#1E293B",
+            fg="#F8FAFC",
+            activebackground="#334155",
+            activeforeground="#F8FAFC",
+            cursor="hand2",
+            font=("Microsoft YaHei UI", 9, "bold"),
+        ).pack(side="right", padx=(0, 10))
 
         body = tk.Frame(self, bg="#0F172A")
         body.pack(fill="both", expand=True, padx=20, pady=(0, 14))
@@ -250,7 +333,7 @@ class ImageCropDialog(tk.Toplevel):
         ).pack(anchor="w", padx=14, pady=(0, 14))
 
         footer = tk.Frame(self, bg="#0F172A")
-        footer.pack(fill="x", padx=20, pady=(0, 18))
+        footer.pack(side="bottom", fill="x", padx=20, pady=(0, 18))
         tk.Button(
             footer,
             text="取消",
@@ -415,53 +498,32 @@ class ImageCropDialog(tk.Toplevel):
     def compute_crop_box(self, preset_name, target_size):
         crop = self.crop_settings[preset_name]
         source_width, source_height = self.original_image.size
-        target_width, target_height = target_size
-        aspect_ratio = target_width / max(target_height, 1)
-
-        if source_width / max(source_height, 1) > aspect_ratio:
-            base_height = source_height
-            base_width = source_height * aspect_ratio
-        else:
-            base_width = source_width
-            base_height = source_width / aspect_ratio
-
-        zoom = safe_float(crop["zoom"], 1.0, 1.0, 6.0)
-        crop_width = max(1, int(round(base_width / zoom)))
-        crop_height = max(1, int(round(base_height / zoom)))
-
-        center_x = safe_float(crop["focus_x"], 0.5, 0.0, 1.0) * source_width
-        center_y = safe_float(crop["focus_y"], 0.5, 0.0, 1.0) * source_height
-
-        half_width = crop_width / 2
-        half_height = crop_height / 2
-        center_x = clamp(center_x, half_width, source_width - half_width)
-        center_y = clamp(center_y, half_height, source_height - half_height)
-
-        left = int(round(center_x - half_width))
-        top = int(round(center_y - half_height))
-        right = left + crop_width
-        bottom = top + crop_height
-
-        if right > source_width:
-            shift = right - source_width
-            left -= shift
-            right -= shift
-        if bottom > source_height:
-            shift = bottom - source_height
-            top -= shift
-            bottom -= shift
-        if left < 0:
-            right -= left
-            left = 0
-        if top < 0:
-            bottom -= top
-            top = 0
-        return left, top, right, bottom
+        return compute_focused_crop_box(
+            (source_width, source_height),
+            target_size,
+            focus_x=crop["focus_x"],
+            focus_y=crop["focus_y"],
+            zoom=crop["zoom"],
+        )
 
     def get_cropped_image(self, preset_name, target_size):
         crop_box = self.compute_crop_box(preset_name, target_size)
         cropped = self.original_image.crop(crop_box)
         return cropped.resize(target_size, Image.LANCZOS)
+
+    def visible_crop_box(self, preset_name):
+        crop = self.crop_settings[preset_name]
+        preview_box_width, preview_box_height = self.PRESET_META[preset_name]["preview_box"]
+        ratio_width, ratio_height = self.active_ratio(preset_name)
+        source_width, source_height = self.original_image.size
+        return compute_visible_cover_crop_box(
+            (source_width, source_height),
+            (preview_box_width, preview_box_height),
+            (ratio_width, ratio_height),
+            focus_x=crop["focus_x"],
+            focus_y=crop["focus_y"],
+            zoom=crop["zoom"],
+        )
 
     def render(self):
         self.render_editor()
@@ -491,8 +553,7 @@ class ImageCropDialog(tk.Toplevel):
         canvas.delete("all")
         canvas.create_image(origin_x, origin_y, anchor="nw", image=self.editor_photo)
 
-        preview_width, preview_height = self.preview_size(self.active_preset)
-        left, top, right, bottom = self.compute_crop_box(self.active_preset, (preview_width, preview_height))
+        left, top, right, bottom = self.visible_crop_box(self.active_preset)
         rect_left = origin_x + left * scale
         rect_top = origin_y + top * scale
         rect_right = origin_x + right * scale
@@ -509,18 +570,25 @@ class ImageCropDialog(tk.Toplevel):
     def render_preview(self):
         preview_canvas = self.preview_canvas
         preview_box_width, preview_box_height = self.PRESET_META[self.active_preset]["preview_box"]
-        preview_width, preview_height = self.preview_size(self.active_preset)
-        preview_image = self.get_cropped_image(self.active_preset, (preview_width, preview_height))
+        ratio_width, ratio_height = self.active_ratio(self.active_preset)
+        cover_width, cover_height = compute_cover_size(preview_box_width, preview_box_height, ratio_width, ratio_height)
+        preview_image = self.get_cropped_image(self.active_preset, (cover_width, cover_height))
         self.preview_photo = ImageTk.PhotoImage(preview_image)
         preview_canvas.configure(width=preview_box_width, height=preview_box_height)
         preview_canvas.delete("all")
         preview_canvas.create_rectangle(0, 0, preview_box_width, preview_box_height, fill="#020617", outline="")
-        preview_canvas.create_image((preview_box_width - preview_width) // 2, (preview_box_height - preview_height) // 2, anchor="nw", image=self.preview_photo)
+        crop = self.active_crop()
+        focus_x = safe_float(crop["focus_x"], 0.5, 0.0, 1.0)
+        focus_y = safe_float(crop["focus_y"], 0.5, 0.0, 1.0)
+        overflow_x = max(cover_width - preview_box_width, 0)
+        overflow_y = max(cover_height - preview_box_height, 0)
+        image_x = -int(round(overflow_x * focus_x))
+        image_y = -int(round(overflow_y * focus_y))
+        preview_canvas.create_image(image_x, image_y, anchor="nw", image=self.preview_photo)
 
     def update_status(self):
         crop = self.active_crop()
-        preview_width, preview_height = self.preview_size(self.active_preset)
-        left, top, right, bottom = self.compute_crop_box(self.active_preset, (preview_width, preview_height))
+        left, top, right, bottom = self.visible_crop_box(self.active_preset)
         ratio_width, ratio_height = self.active_ratio()
         ratio_source = "单图覆盖" if self.override_ratio_var.get() else "跟随全局"
         self.status_var.set(
@@ -532,7 +600,7 @@ class ImageCropDialog(tk.Toplevel):
                     f"焦点 X: {crop['focus_x']:.3f}",
                     f"焦点 Y: {crop['focus_y']:.3f}",
                     f"缩放: {crop['zoom']:.2f}x",
-                    f"裁剪框: left={left}, top={top}, right={right}, bottom={bottom}",
+                    f"可见区域: left={left}, top={top}, right={right}, bottom={bottom}",
                 ]
             )
         )

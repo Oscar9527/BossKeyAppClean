@@ -16,6 +16,7 @@ from .models import (
     HotkeyConfig,
     ImageCropConfig,
     ImageCropPresetConfig,
+    OverlayImageConfig,
     ProfileEntry,
     ProfilesConfig,
     TargetWindowConfig,
@@ -37,6 +38,7 @@ from .utils import (
 
 VALID_LAYOUT_MODES = {"text_only", "background", "card"}
 VALID_TEMPLATE_IDS = set(TEMPLATE_PRESET_BY_ID)
+VALID_OVERLAY_FIT_MODES = {"cover", "contain", "stretch"}
 
 
 def get_default_config() -> AppConfig:
@@ -222,6 +224,18 @@ def normalize_config(config) -> AppConfig:
         animation=normalize_url(ad_links_value.get("animation", defaults.ad_links.animation)),
         cta=normalize_url(ad_links_value.get("cta", defaults.ad_links.cta)),
     )
+    overlay_value = merged.get("overlay_image", {}) or {}
+    overlay_path = normalize_asset_key(overlay_value.get("image_path", defaults.overlay_image.image_path))
+    if overlay_path and not os.path.exists(resolve_asset_path(overlay_path)):
+        overlay_path = ""
+    overlay_fit_mode = str(overlay_value.get("fit_mode", defaults.overlay_image.fit_mode)).strip().lower()
+    if overlay_fit_mode not in VALID_OVERLAY_FIT_MODES:
+        overlay_fit_mode = defaults.overlay_image.fit_mode
+    overlay_image = OverlayImageConfig(
+        enabled=bool(overlay_value.get("enabled", defaults.overlay_image.enabled)) and bool(overlay_path),
+        image_path=overlay_path,
+        fit_mode=overlay_fit_mode,
+    )
 
     display_value = merged.get("ad_display", {}) or {}
     layout_mode = str(display_value.get("layout_mode", defaults.ad_display.layout_mode)).strip().lower()
@@ -304,6 +318,7 @@ def normalize_config(config) -> AppConfig:
         ad_text=str(merged.get("ad_text", defaults.ad_text)),
         animation_text=str(merged.get("animation_text", defaults.animation_text)),
         ad_links=ad_links,
+        overlay_image=overlay_image,
         ad_display=ad_display,
         ad_enhancements=ad_enhancements,
         enhancement_style=enhancement_style,
@@ -314,6 +329,7 @@ def normalize_config(config) -> AppConfig:
         profiles=profiles,
         disguise_hotkey=_coerce_hotkey_config(merged.get("disguise_hotkey"), defaults.disguise_hotkey),
         boss_key=_coerce_hotkey_config(merged.get("boss_key"), defaults.boss_key),
+        overlay_hotkey=_coerce_hotkey_config(merged.get("overlay_hotkey"), defaults.overlay_hotkey),
         auto_mute_on_hide=bool(merged.get("auto_mute_on_hide", defaults.auto_mute_on_hide)),
     )
 

@@ -6,15 +6,16 @@ from ctypes import wintypes
 import win32api
 import win32con
 
-from .constants import BOSS_KEY_HOTKEY_ID, DISGUISE_HOTKEY_ID
+from .constants import BOSS_KEY_HOTKEY_ID, DISGUISE_HOTKEY_ID, OVERLAY_HOTKEY_ID
 from .models import AppConfig, HotkeyConfig
 
 
 class HotkeyService:
-    def __init__(self, root, on_toggle_disguise, on_toggle_boss_key):
+    def __init__(self, root, on_toggle_disguise, on_toggle_boss_key, on_toggle_overlay):
         self.root = root
         self.on_toggle_disguise = on_toggle_disguise
         self.on_toggle_boss_key = on_toggle_boss_key
+        self.on_toggle_overlay = on_toggle_overlay
         self.thread = None
         self.thread_id = None
         self.last_error = ""
@@ -72,9 +73,11 @@ class HotkeyService:
             user32 = ctypes.WinDLL("user32", use_last_error=True)
             disguise_modifiers, disguise_vk = self.validate_spec(app_config.disguise_hotkey)
             boss_modifiers, boss_vk = self.validate_spec(app_config.boss_key)
+            overlay_modifiers, overlay_vk = self.validate_spec(app_config.overlay_hotkey)
             self.register_hotkey_or_raise(user32, DISGUISE_HOTKEY_ID, disguise_modifiers, disguise_vk, "伪装/恢复键")
             self.register_hotkey_or_raise(user32, BOSS_KEY_HOTKEY_ID, boss_modifiers, boss_vk, "老板键")
-            logging.info("热键注册成功。")
+            self.register_hotkey_or_raise(user32, OVERLAY_HOTKEY_ID, overlay_modifiers, overlay_vk, "覆盖图键")
+            logging.info("热键注册成功")
 
             msg = wintypes.MSG()
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
@@ -84,6 +87,8 @@ class HotkeyService:
                     self.root.after(0, self.on_toggle_disguise)
                 elif msg.wParam == BOSS_KEY_HOTKEY_ID:
                     self.root.after(0, self.on_toggle_boss_key)
+                elif msg.wParam == OVERLAY_HOTKEY_ID:
+                    self.root.after(0, self.on_toggle_overlay)
         except Exception as exc:
             self.last_error = str(exc)
             logging.error(f"热键线程出错: {exc}")
@@ -91,4 +96,5 @@ class HotkeyService:
             if user32:
                 user32.UnregisterHotKey(None, DISGUISE_HOTKEY_ID)
                 user32.UnregisterHotKey(None, BOSS_KEY_HOTKEY_ID)
+                user32.UnregisterHotKey(None, OVERLAY_HOTKEY_ID)
             self.thread_id = None

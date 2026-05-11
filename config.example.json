@@ -13,6 +13,11 @@
     "animation": "",
     "cta": ""
   },
+  "overlay_image": {
+    "enabled": false,
+    "image_path": "",
+    "fit_mode": "cover"
+  },
   "ad_display": {
     "layout_mode": "background",
     "marquee_enabled": true,
@@ -135,16 +140,22 @@
     "items": {}
   },
   "disguise_hotkey": {
-    "ctrl": true,
-    "alt": false,
-    "shift": true,
-    "char": "F11"
+    "ctrl": false,
+    "alt": true,
+    "shift": false,
+    "char": "Q"
   },
   "boss_key": {
-    "ctrl": true,
-    "alt": false,
-    "shift": true,
-    "char": "F12"
+    "ctrl": false,
+    "alt": true,
+    "shift": false,
+    "char": "W"
+  },
+  "overlay_hotkey": {
+    "ctrl": false,
+    "alt": true,
+    "shift": false,
+    "char": "E"
   },
   "auto_mute_on_hide": true
 }

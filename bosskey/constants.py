@@ -1,11 +1,12 @@
 import os
 import sys
 
-CONFIG_FILE = "config.json"
-LOG_FILE = "boss_key_app.log"
+CONFIG_FILENAME = "config.json"
+LOG_FILENAME = "boss_key_app.log"
 CONFIG_VERSION = 2
 DISGUISE_HOTKEY_ID = 1
 BOSS_KEY_HOTKEY_ID = 2
+OVERLAY_HOTKEY_ID = 3
 ERROR_ALREADY_EXISTS = 183
 
 if getattr(sys, "frozen", False):
@@ -16,6 +17,9 @@ else:
     if os.path.basename(APP_DIR).lower() == "bosskey":
         APP_DIR = os.path.dirname(APP_DIR)
     ASSET_DIR = APP_DIR
+
+CONFIG_FILE = os.path.join(APP_DIR, CONFIG_FILENAME)
+LOG_FILE = os.path.join(APP_DIR, LOG_FILENAME)
 
 APP_ICON_ICO = os.path.join("assets", "icons", "bosskey.ico")
 APP_ICON_PNG = os.path.join("assets", "icons", "bosskey-icon.png")

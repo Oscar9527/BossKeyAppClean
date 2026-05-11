@@ -7,7 +7,40 @@ import webbrowser
 from PIL import Image, ImageTk
 
 from .constants import DEFAULT_AD_FONT, DEFAULT_RAINBOW_COLORS, TEXT_OUTLINE_OFFSETS
-from .utils import clamp, compute_cover_size, get_font_tuple, normalize_asset_key, normalize_hex_color, normalize_url, parse_color_list, resolve_asset_path, safe_float, safe_int
+from .utils import clamp, compute_cover_size, compute_fit_size, compute_focused_crop_box, compute_cover_viewport_box, get_font_tuple, normalize_asset_key, normalize_hex_color, normalize_url, parse_color_list, resolve_asset_path, safe_float, safe_int
+
+
+def normalized_crop_preset_values(preset):
+    return (
+        round(safe_float(getattr(preset, "focus_x", 0.5), 0.5, 0.0, 1.0), 4),
+        round(safe_float(getattr(preset, "focus_y", 0.5), 0.5, 0.0, 1.0), 4),
+        round(safe_float(getattr(preset, "zoom", 1.0), 1.0, 1.0, 6.0), 4),
+        safe_int(getattr(preset, "ratio_width", 0), 0, 0, 100),
+        safe_int(getattr(preset, "ratio_height", 0), 0, 0, 100),
+    )
+
+
+def build_crop_signature(preset):
+    return normalized_crop_preset_values(preset)
+
+
+def build_image_render_key(image_key, layout_mode, target_size, ratio, crop_signature):
+    return (
+        image_key,
+        layout_mode,
+        tuple(target_size),
+        tuple(ratio),
+        tuple(crop_signature),
+    )
+
+
+def build_overlay_render_key(image_key, fit_mode, target_size, source_size):
+    return (
+        image_key,
+        f"overlay:{fit_mode}",
+        tuple(target_size),
+        tuple(source_size),
+    )
 
 
 class DisguiseFrame(tk.Toplevel):
@@ -26,8 +59,23 @@ class DisguiseFrame(tk.Toplevel):
         self.current_ad_index = 0
         self.ad_image_paths = []
         self.ad_image_crops = {}
+        self.source_image_cache = {}
+        self.rendered_image_cache = {}
+        self.last_image_render_key = None
+        self.image_render_after_id = None
+        self.pending_image_render_reset_marquee = False
         self.bg_photo = None
         self.card_photo = None
+        self.overlay_enabled = False
+        self.overlay_visible = False
+        self.overlay_image_key = ""
+        self.overlay_image_path = ""
+        self.overlay_fit_mode = "cover"
+        self.overlay_source_image_cache = {}
+        self.overlay_rendered_image_cache = {}
+        self.last_overlay_render_key = None
+        self.overlay_render_after_id = None
+        self.overlay_photo = None
         self.bg_image_bounds = (0, 0, 0, 0)
         self.active_marquee_canvas = None
         self.active_marquee_text_id = None
@@ -166,7 +214,7 @@ class DisguiseFrame(tk.Toplevel):
         self.card_animation_label.pack(fill="x", pady=(4, 0))
         self.card_image_label = tk.Label(self.card_frame, bg="white", width=180)
         self.card_image_label.pack(side="right", padx=(0, 10), pady=10)
-        self.card_frame.bind("<Configure>", lambda event: self.render_current_ad_image())
+        self.card_frame.bind("<Configure>", lambda event: self.schedule_image_render())
 
         self.marquee_canvas = tk.Canvas(self.ad_frame, bg="white", height=24, highlightthickness=0)
         self.marquee_text_id = self.marquee_canvas.create_text(0, 12, anchor="w")
@@ -198,6 +246,13 @@ class DisguiseFrame(tk.Toplevel):
             padx=self.content_padding_x,
             pady=(0, self.content_padding_bottom),
         )
+        self.content_area.bind("<Configure>", self.on_content_area_configure, add="+")
+
+        self.overlay_host = tk.Frame(self, bg="black", borderwidth=0, highlightthickness=0, cursor="hand2")
+        self.overlay_label = tk.Label(self.overlay_host, bg="black", borderwidth=0, highlightthickness=0)
+        self.overlay_label.pack(fill="both", expand=True)
+        self.overlay_host.place_forget()
+
         self.border_frames = {
             "top": tk.Frame(self, bg="#2563EB", height=self.window_border_width, borderwidth=0, highlightthickness=0),
             "bottom": tk.Frame(self, bg="#2563EB", height=self.window_border_width, borderwidth=0, highlightthickness=0),
@@ -234,6 +289,8 @@ class DisguiseFrame(tk.Toplevel):
             self.action_row,
             self.disclaimer_label,
             self.cta_button,
+            self.overlay_host,
+            self.overlay_label,
             *self.border_frames.values(),
         ]:
             widget.bind("<B1-Motion>", self.move_window)
@@ -287,9 +344,51 @@ class DisguiseFrame(tk.Toplevel):
 
     def handle_bg_canvas_configure(self, event=None):
         self.layout_border_frames()
-        self.update_background_text_positions(reset_marquee=not self.bg_text_initialized)
+        self.pending_image_render_reset_marquee = self.pending_image_render_reset_marquee or not self.bg_text_initialized
         self.bg_text_initialized = True
-        self.render_current_ad_image()
+        self.schedule_image_render()
+
+    def on_content_area_configure(self, event=None):
+        self.layout_overlay_bounds()
+        if self.overlay_visible:
+            self.schedule_overlay_render()
+
+    def cancel_scheduled_image_render(self):
+        if self.image_render_after_id:
+            try:
+                self.after_cancel(self.image_render_after_id)
+            except tk.TclError:
+                pass
+            self.image_render_after_id = None
+
+    def schedule_image_render(self, delay_ms=40):
+        self.cancel_scheduled_image_render()
+        self.image_render_after_id = self.after(delay_ms, self.render_current_ad_image)
+
+    def cancel_scheduled_overlay_render(self):
+        if self.overlay_render_after_id:
+            try:
+                self.after_cancel(self.overlay_render_after_id)
+            except tk.TclError:
+                pass
+            self.overlay_render_after_id = None
+
+    def schedule_overlay_render(self, delay_ms=40):
+        self.cancel_scheduled_overlay_render()
+        self.overlay_render_after_id = self.after(delay_ms, self.render_overlay_image)
+
+    def layout_overlay_bounds(self):
+        if not self.overlay_visible or not self.overlay_enabled:
+            self.overlay_host.place_forget()
+            return
+        width = max(self.content_area.winfo_width(), 1)
+        height = max(self.content_area.winfo_height(), 1)
+        x = max(self.content_area.winfo_x(), 0)
+        y = max(self.content_area.winfo_y(), 0)
+        self.overlay_host.place(x=x, y=y, width=width, height=height)
+        self.overlay_host.lift()
+        for frame in self.border_frames.values():
+            frame.lift()
 
     def layout_border_frames(self):
         if not self.border_flash_enabled or self.window_border_width <= 0:
@@ -453,17 +552,47 @@ class DisguiseFrame(tk.Toplevel):
 
         self.ad_image_paths = [path for path in app_config.ad_images if path]
         self.ad_image_crops = dict(app_config.ad_image_crops)
+        overlay_config = getattr(app_config, "overlay_image", None)
+        overlay_image_key = normalize_asset_key(getattr(overlay_config, "image_path", "")) if overlay_config else ""
+        overlay_image_path = resolve_asset_path(overlay_image_key) if overlay_image_key else ""
+        overlay_fit_mode = str(getattr(overlay_config, "fit_mode", "cover") if overlay_config else "cover").strip().lower()
+        if overlay_fit_mode not in {"cover", "contain", "stretch"}:
+            overlay_fit_mode = "cover"
+        self.overlay_image_key = overlay_image_key
+        self.overlay_image_path = overlay_image_path if overlay_image_path and os.path.exists(overlay_image_path) else ""
+        self.overlay_fit_mode = overlay_fit_mode
+        self.overlay_enabled = bool(getattr(overlay_config, "enabled", False)) and bool(self.overlay_image_path)
         if self.current_ad_index >= len(self.ad_image_paths):
             self.current_ad_index = 0
         if self.layout_mode == "text_only" and self.ad_image_paths:
             self.layout_mode = "background"
+        active_resolved_paths = {resolve_asset_path(path) for path in self.ad_image_paths if path}
+        self.source_image_cache = {
+            path: image
+            for path, image in self.source_image_cache.items()
+            if path in active_resolved_paths
+        }
+        active_overlay_paths = {self.overlay_image_path} if self.overlay_image_path else set()
+        self.overlay_source_image_cache = {
+            path: image
+            for path, image in self.overlay_source_image_cache.items()
+            if path in active_overlay_paths
+        }
+        self.last_image_render_key = None
+        self.pending_image_render_reset_marquee = True
+        if not self.overlay_enabled:
+            self.hide_overlay_image(reset_state=True)
+        elif self.overlay_visible:
+            self.last_overlay_render_key = None
 
         self._select_layout()
         self.bg_text_initialized = False
         self._apply_text_styles(style_config)
         self.configure_enhancement_widgets(style_config)
-        self.render_current_ad_image()
+        self.cancel_scheduled_image_render()
+        self.render_current_ad_image(force=True)
         self.layout_border_frames()
+        self.restore_overlay_visibility(force=True)
         self.after(20, self.reset_marquee)
 
     def _select_layout(self):
@@ -541,7 +670,7 @@ class DisguiseFrame(tk.Toplevel):
         self.apply_outlined_canvas_text(
             self.bg_title_id,
             self.bg_title_shadow_ids,
-            self.ad_title if self.background_title_enabled else "",
+            "",
             normalize_hex_color(style_config.background_title_color, "#FFD54F"),
             shadow_color,
             title_font,
@@ -836,125 +965,282 @@ class DisguiseFrame(tk.Toplevel):
             return None
         return getattr(crop_config, preset_name, None)
 
-    def crop_image_to_target(self, image, target_size, preset_name):
-        target_width, target_height = target_size
-        source_width, source_height = image.size
-        if target_width <= 0 or target_height <= 0 or source_width <= 0 or source_height <= 0:
-            return image
+    def get_source_image(self, image_path):
+        cached_image = self.source_image_cache.get(image_path)
+        if cached_image is not None:
+            return cached_image
+        try:
+            with Image.open(image_path) as image:
+                cached_image = image.convert("RGB")
+        except Exception as exc:
+            logging.error(f"鍔犺浇骞垮憡鍥剧墖澶辫触: {image_path}, {exc}")
+            return None
+        self.source_image_cache[image_path] = cached_image
+        return cached_image
 
-        aspect_ratio = target_width / max(target_height, 1)
-        if source_width / max(source_height, 1) > aspect_ratio:
-            base_height = source_height
-            base_width = source_height * aspect_ratio
-        else:
-            base_width = source_width
-            base_height = source_width / aspect_ratio
+    def get_overlay_source_image(self):
+        if not self.overlay_image_path:
+            return None
+        cached_image = self.overlay_source_image_cache.get(self.overlay_image_path)
+        if cached_image is not None:
+            return cached_image
+        try:
+            with Image.open(self.overlay_image_path) as image:
+                cached_image = image.convert("RGB")
+        except Exception as exc:
+            logging.error(f"加载覆盖图片失败: {self.overlay_image_path}, {exc}")
+            return None
+        self.overlay_source_image_cache[self.overlay_image_path] = cached_image
+        return cached_image
 
-        preset = self.current_crop_preset(preset_name)
-        focus_x = safe_float(getattr(preset, "focus_x", 0.5), 0.5, 0.0, 1.0)
-        focus_y = safe_float(getattr(preset, "focus_y", 0.5), 0.5, 0.0, 1.0)
-        zoom = safe_float(getattr(preset, "zoom", 1.0), 1.0, 1.0, 6.0)
-
-        crop_width = max(1, int(round(base_width / zoom)))
-        crop_height = max(1, int(round(base_height / zoom)))
-
-        center_x = focus_x * source_width
-        center_y = focus_y * source_height
-        half_width = crop_width / 2
-        half_height = crop_height / 2
-        center_x = clamp(center_x, half_width, source_width - half_width)
-        center_y = clamp(center_y, half_height, source_height - half_height)
-
-        left = int(round(center_x - half_width))
-        top = int(round(center_y - half_height))
-        right = left + crop_width
-        bottom = top + crop_height
-
-        if right > source_width:
-            shift = right - source_width
-            left -= shift
-            right -= shift
-        if bottom > source_height:
-            shift = bottom - source_height
-            top -= shift
-            bottom -= shift
-        if left < 0:
-            right -= left
-            left = 0
-        if top < 0:
-            bottom -= top
-            top = 0
-
-        cropped = image.crop((left, top, right, bottom))
-        return cropped.resize((target_width, target_height), Image.LANCZOS)
-
-    def render_current_ad_image(self):
-        image_path = self.current_image_path()
+    def clear_rendered_images(self):
         if self.bg_image_id:
             self.bg_canvas.delete(self.bg_image_id)
             self.bg_image_id = None
         self.card_image_label.config(image="", text="")
         self.bg_photo = None
         self.card_photo = None
+        self.last_image_render_key = None
+
+    def clear_overlay_image(self):
+        self.overlay_label.config(image="", text="")
+        self.overlay_photo = None
+        self.last_overlay_render_key = None
+        self.overlay_host.place_forget()
+
+    def crop_image_to_target(self, image, target_size, preset_name):
+        target_width, target_height = target_size
+        source_width, source_height = image.size
+        if target_width <= 0 or target_height <= 0 or source_width <= 0 or source_height <= 0:
+            return image
+
+        preset = self.current_crop_preset(preset_name)
+        focus_x = safe_float(getattr(preset, "focus_x", 0.5), 0.5, 0.0, 1.0)
+        focus_y = safe_float(getattr(preset, "focus_y", 0.5), 0.5, 0.0, 1.0)
+        zoom = safe_float(getattr(preset, "zoom", 1.0), 1.0, 1.0, 6.0)
+        left, top, right, bottom = compute_focused_crop_box(
+            (source_width, source_height),
+            (target_width, target_height),
+            focus_x=focus_x,
+            focus_y=focus_y,
+            zoom=zoom,
+        )
+        cropped = image.crop((left, top, right, bottom))
+        return cropped.resize((target_width, target_height), Image.LANCZOS)
+
+    def fit_overlay_image_to_target(self, image, target_size):
+        target_width = max(int(target_size[0]), 1)
+        target_height = max(int(target_size[1]), 1)
+        source_width, source_height = image.size
+        if source_width <= 0 or source_height <= 0:
+            return image.resize((target_width, target_height), Image.LANCZOS)
+
+        if self.overlay_fit_mode == "stretch":
+            return image.resize((target_width, target_height), Image.LANCZOS)
+
+        if self.overlay_fit_mode == "contain":
+            fit_width, fit_height = compute_fit_size(target_width, target_height, source_width, source_height)
+            fitted = image.resize((fit_width, fit_height), Image.LANCZOS)
+            canvas = Image.new("RGB", (target_width, target_height), "black")
+            paste_x = max((target_width - fit_width) // 2, 0)
+            paste_y = max((target_height - fit_height) // 2, 0)
+            canvas.paste(fitted, (paste_x, paste_y))
+            return canvas
+
+        aspect_ratio = target_width / max(target_height, 1)
+        if source_width / max(source_height, 1) > aspect_ratio:
+            crop_height = source_height
+            crop_width = int(round(source_height * aspect_ratio))
+        else:
+            crop_width = source_width
+            crop_height = int(round(source_width / aspect_ratio))
+        crop_width = max(1, min(crop_width, source_width))
+        crop_height = max(1, min(crop_height, source_height))
+        left = max((source_width - crop_width) // 2, 0)
+        top = max((source_height - crop_height) // 2, 0)
+        cropped = image.crop((left, top, left + crop_width, top + crop_height))
+        return cropped.resize((target_width, target_height), Image.LANCZOS)
+
+    def render_overlay_image(self, force=False):
+        self.overlay_render_after_id = None
+        if not self.overlay_visible or not self.overlay_enabled or not self.overlay_image_path or not os.path.exists(self.overlay_image_path):
+            self.clear_overlay_image()
+            return
+
+        image = self.get_overlay_source_image()
+        if image is None:
+            self.clear_overlay_image()
+            return
+
+        target_size = (
+            max(self.content_area.winfo_width(), 1),
+            max(self.content_area.winfo_height(), 1),
+        )
+        render_key = build_overlay_render_key(self.overlay_image_key or normalize_asset_key(self.overlay_image_path), self.overlay_fit_mode, target_size, image.size)
+        if not force and render_key == self.last_overlay_render_key and self.overlay_photo is not None:
+            self.layout_overlay_bounds()
+            return
+
+        photo = self.overlay_rendered_image_cache.get(render_key)
+        if photo is None:
+            fitted = self.fit_overlay_image_to_target(image, target_size)
+            photo = ImageTk.PhotoImage(fitted)
+            self.overlay_rendered_image_cache[render_key] = photo
+
+        self.overlay_photo = photo
+        self.overlay_label.config(image=self.overlay_photo, text="")
+        self.last_overlay_render_key = render_key
+        self.layout_overlay_bounds()
+
+    def show_overlay_image(self):
+        if not self.overlay_enabled or not self.overlay_image_path:
+            return False
+        self.overlay_visible = True
+        self.layout_overlay_bounds()
+        self.render_overlay_image(force=True)
+        try:
+            self.focus_force()
+            self.overlay_host.focus_set()
+        except tk.TclError:
+            pass
+        return True
+
+    def hide_overlay_image(self, reset_state=False):
+        if reset_state:
+            self.overlay_visible = False
+        self.cancel_scheduled_overlay_render()
+        self.overlay_host.place_forget()
+
+    def restore_overlay_visibility(self, force=False):
+        if not self.overlay_visible or not self.overlay_enabled:
+            self.overlay_host.place_forget()
+            return
+        self.layout_overlay_bounds()
+        self.render_overlay_image(force=force)
+
+    def toggle_overlay_image(self):
+        if self.overlay_visible:
+            self.hide_overlay_image(reset_state=True)
+            return False
+        return self.show_overlay_image()
+
+    def render_current_ad_image(self, force=False):
+        self.image_render_after_id = None
+        reset_marquee = self.pending_image_render_reset_marquee
+        self.pending_image_render_reset_marquee = False
+        image_path = self.current_image_path()
+        image_key = self.current_image_key()
         self.bg_image_bounds = (0, 0, max(self.bg_canvas.winfo_width(), 1), max(self.background_height, 1))
 
-        if not image_path or not os.path.exists(image_path):
-            self.update_background_text_positions(reset_marquee=False)
+        if self.layout_mode not in ("background", "card") or not image_path or not os.path.exists(image_path):
+            self.clear_rendered_images()
+            self.update_background_text_positions(reset_marquee=reset_marquee)
+            return
+
+        image = self.get_source_image(image_path)
+        if image is None:
+            self.clear_rendered_images()
+            self.update_background_text_positions(reset_marquee=reset_marquee)
             return
 
         try:
-            with Image.open(image_path) as image:
-                image = image.convert("RGB")
-                if self.layout_mode == "background":
-                    width = max(self.bg_canvas.winfo_width(), 300)
-                    height = max(self.background_height, 80)
-                    ratio_width, ratio_height = self.effective_ratio("background")
-                    preset = self.current_crop_preset("background")
-                    focus_x = safe_float(getattr(preset, "focus_x", 0.5), 0.5, 0.0, 1.0)
-                    focus_y = safe_float(getattr(preset, "focus_y", 0.5), 0.5, 0.0, 1.0)
-                    cover_width, cover_height = compute_cover_size(width, height, ratio_width, ratio_height)
+            if self.layout_mode == "background":
+                width = max(self.bg_canvas.winfo_width(), 300)
+                height = max(self.background_height, 80)
+                ratio = self.effective_ratio("background")
+                preset = self.current_crop_preset("background")
+                focus_x, focus_y, _, _, _ = normalized_crop_preset_values(preset)
+                crop_signature = build_crop_signature(preset)
+                cover_width, cover_height = compute_cover_size(width, height, ratio[0], ratio[1])
+                render_key = build_image_render_key(
+                    image_key,
+                    self.layout_mode,
+                    (width, height, cover_width, cover_height),
+                    ratio,
+                    crop_signature,
+                )
+                viewport_left, viewport_top, _, _ = compute_cover_viewport_box(
+                    (width, height),
+                    (cover_width, cover_height),
+                    focus_x=focus_x,
+                    focus_y=focus_y,
+                )
+                image_x = -viewport_left
+                image_y = -viewport_top
+                self.bg_image_bounds = (0, 0, width, height)
+                if not force and render_key == self.last_image_render_key and self.bg_image_id and self.bg_photo:
+                    self.bg_canvas.coords(self.bg_image_id, image_x, image_y)
+                    self.update_background_text_positions(reset_marquee=reset_marquee)
+                    return
+                photo = self.rendered_image_cache.get(render_key)
+                if photo is None:
                     fitted = self.crop_image_to_target(image, (cover_width, cover_height), "background")
-                    self.bg_photo = ImageTk.PhotoImage(fitted)
-                    overflow_x = max(cover_width - width, 0)
-                    overflow_y = max(cover_height - height, 0)
-                    image_x = -int(round(overflow_x * focus_x))
-                    image_y = -int(round(overflow_y * focus_y))
-                    self.bg_image_bounds = (0, 0, width, height)
+                    photo = ImageTk.PhotoImage(fitted)
+                    self.rendered_image_cache[render_key] = photo
+                self.card_image_label.config(image="", text="")
+                self.card_photo = None
+                self.bg_photo = photo
+                if self.bg_image_id:
+                    self.bg_canvas.itemconfig(self.bg_image_id, image=self.bg_photo)
+                    self.bg_canvas.coords(self.bg_image_id, image_x, image_y)
+                else:
                     self.bg_image_id = self.bg_canvas.create_image(image_x, image_y, anchor="nw", image=self.bg_photo)
-                    self.bg_canvas.tag_lower(self.bg_image_id)
-                    for text_id in [
-                        *self.bg_title_shadow_ids,
-                        self.bg_title_id,
-                        *self.bg_marquee_shadow_ids,
-                        self.bg_marquee_id,
-                        *self.bg_animation_shadow_ids,
-                        self.bg_animation_id,
-                        self.bg_badge_shape_id,
-                        self.bg_badge_text_id,
-                        self.bg_ad_tag_shape_id,
-                        self.bg_ad_tag_text_id,
-                        self.bg_countdown_shape_id,
-                        self.bg_countdown_text_id,
-                    ]:
-                        self.bg_canvas.tag_raise(text_id)
-                    self.update_background_text_positions(reset_marquee=False)
-                elif self.layout_mode == "card":
-                    ratio_width, ratio_height = self.effective_ratio("card")
-                    card_height = safe_int(round(180 * ratio_height / max(ratio_width, 1)), 105, 72, 180)
+                self.bg_canvas.tag_lower(self.bg_image_id)
+                for text_id in [
+                    *self.bg_title_shadow_ids,
+                    self.bg_title_id,
+                    *self.bg_marquee_shadow_ids,
+                    self.bg_marquee_id,
+                    *self.bg_animation_shadow_ids,
+                    self.bg_animation_id,
+                    self.bg_badge_shape_id,
+                    self.bg_badge_text_id,
+                    self.bg_ad_tag_shape_id,
+                    self.bg_ad_tag_text_id,
+                    self.bg_countdown_shape_id,
+                    self.bg_countdown_text_id,
+                ]:
+                    self.bg_canvas.tag_raise(text_id)
+                self.last_image_render_key = render_key
+                self.update_background_text_positions(reset_marquee=reset_marquee)
+            elif self.layout_mode == "card":
+                ratio = self.effective_ratio("card")
+                preset = self.current_crop_preset("card")
+                crop_signature = build_crop_signature(preset)
+                card_height = safe_int(round(180 * ratio[1] / max(ratio[0], 1)), 105, 72, 180)
+                render_key = build_image_render_key(
+                    image_key,
+                    self.layout_mode,
+                    (180, card_height),
+                    ratio,
+                    crop_signature,
+                )
+                if not force and render_key == self.last_image_render_key and self.card_photo:
+                    return
+                photo = self.rendered_image_cache.get(render_key)
+                if photo is None:
                     thumb = self.crop_image_to_target(image, (180, card_height), "card")
-                    self.card_photo = ImageTk.PhotoImage(thumb)
-                    self.card_image_label.config(image=self.card_photo)
+                    photo = ImageTk.PhotoImage(thumb)
+                    self.rendered_image_cache[render_key] = photo
+                if self.bg_image_id:
+                    self.bg_canvas.delete(self.bg_image_id)
+                    self.bg_image_id = None
+                self.bg_photo = None
+                self.card_photo = photo
+                self.card_image_label.config(image=self.card_photo)
+                self.last_image_render_key = render_key
         except Exception as e:
             logging.error(f"加载广告图片失败: {image_path}, {e}")
 
-    def get_embed_offsets(self):
-        self.update_idletasks()
+    def get_embed_offsets(self, refresh=True):
+        if refresh:
+            self.update_idletasks()
         x = max(self.content_area.winfo_x(), 0)
         y = max(self.content_area.winfo_y(), 0)
         return x, y
 
-    def get_frame_size_for_target(self, child_width, child_height):
-        x, y = self.get_embed_offsets()
+    def get_frame_size_for_target(self, child_width, child_height, refresh=True):
+        x, y = self.get_embed_offsets(refresh=refresh)
         right_margin = self.content_padding_x
         bottom_margin = self.content_padding_bottom
         return child_width + x + right_margin, child_height + y + bottom_margin
@@ -980,6 +1266,8 @@ class DisguiseFrame(tk.Toplevel):
                 except tk.TclError:
                     pass
         self.after_ids = {}
+        self.cancel_scheduled_image_render()
+        self.cancel_scheduled_overlay_render()
         self.border_flash_pulse = False
         self.border_flash_phase = 0
         self.border_flash_offsets = {"top": (0, 0), "bottom": (0, 0), "left": (0, 0), "right": (0, 0)}

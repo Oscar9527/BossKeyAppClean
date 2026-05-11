@@ -3,11 +3,15 @@ __pycache__/
 *.py[cod]
 *.log
 build/
+build-temp/
 dist/
+dist-temp/
 *.spec
 .venv/
 venv/
 env/
 config.json
+release-packages/
+github-clean/
 *.tmp
 *.bak
